@@ -75,8 +75,13 @@ ver="${ver:-$(cfg version)}"
 bitc="${bitc:-$(git -C "$ROOT" rev-parse --short=8 HEAD)}"
 icon=(); [ -z "$(cfg icon)" ] || icon=(--icon "$ROOT/cores/$id/$(cfg icon)")
 short=(); [ -z "$(cfg short)" ] || short=(--short "$(cfg short)")
+# FORK CHANGE (TRX64U-MC-MSX, 2026-12-19; upstream passes no --files): record 8, the files the core installs into its folder on the stick. core.toml
+# `install_stage` names a script (path from the repository's root) that `python3 -I <script> <id> <dir>` stages them into build/<id>/files; that folder goes
+# to cor_pack.py --files. (MultiCore's tools/pack_large_cor.sh packs a committed folder, core.toml install_dir.)
+files=(); stage="$(cfg install_stage)"
+if [ -n "$stage" ]; then rm -rf "$B/files"; python3 -I "$ROOT/$stage" "$id" "$B/files"; files=(--files "$B/files"); fi
 python3 -I "$S/tools/cor_pack.py" pack-large -o "$out" --id "$id" --name "$(cfg name)" --version "$ver" --bit "$bit" --app "$B/app/app.bin" \
-  --heap 0 --sizes "$A/sdk.toml" --desc "$A/desc.toml" "${icon[@]}" "${short[@]}" --bit-commit "$bitc" --app-commit "$(git -C "$ROOT" rev-parse --short=8 HEAD)"
+  --heap 0 --sizes "$A/sdk.toml" --desc "$A/desc.toml" "${icon[@]}" "${short[@]}" ${files[@]+"${files[@]}"} --bit-commit "$bitc" --app-commit "$(git -C "$ROOT" rev-parse --short=8 HEAD)"
 python3 -I "$S/tools/cor_pack.py" check "$out" > /dev/null
 sum="$(sha256sum "$out" 2>/dev/null || shasum -a 256 "$out")"
 echo "$id.cor: $out, $(wc -c < "$out" | tr -d ' ') bytes, sha256 ${sum%% *}, checked"

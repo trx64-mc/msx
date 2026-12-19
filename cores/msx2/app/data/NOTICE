@@ -61,6 +61,9 @@ tools/CreateCRC/vampier.db (65,208 bytes): a ROM identification database taken f
   of the author (decision D4 of docs/specs/msx.md).
 No other ROM, disk image or firmware image is in this tree. The 19 C-BIOS ROMs are the only ROM files; every other .rom/.bin/.dsk/.cas/.mx1/.mx2/.rbf
 of MSX_MiSTer is left out (app/tools/vendor_msx_mister.py refuses them).
+What a .cor of this core carries of these data: record 8, the files the core installs into its folder on the stick when they are missing
+(app/tools/make_files.py): roms/ with the C-BIOS ROMs its bitstream's machines name (msx: 6, msx2: 13), vampier.db, and beside them this NOTICE,
+ESE-NOTICE and CBIOS-LICENSE (the C-BIOS licence text goes with every copy of the ROMs, as its clause 2 asks). No other ROM is in a .cor.
 
 Left out of the vendored copy
 -----------------------------

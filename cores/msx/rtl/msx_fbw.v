@@ -26,13 +26,16 @@
 //                       stays until the acknowledge: quasi static. msx.xdc declares msx_free (= msx_clk) asynchronous to every other clock.
 //   ui_clk -> msx_clk   the acknowledge, a toggle, through two flops; the slot is free when it equals `jreq`.
 //   cpu_clk -> ui_clk   fb_base and fb_stride (msx_regs.v, set by the app and constant while the machine runs): a value counts when two samples in a row agree.
-//   fb_latest, fb_seq (ui_clk) and fb_over, frames, vinfo (clk) are read on cpu_clk by msx_regs.v / the app: they change at most once a frame; msx_regs.v takes
-//     each through its own two-sample agreement. latest is written before seq, a few ui_clk apart.
+//   fb_latest, fb_seq (ui_clk) and fb_over, frames (clk) are read on cpu_clk by msx_regs.v (FB_LATEST, FRAME_SEQ, FB_OVERRUNS, FRAMES): fb_latest, fb_seq and
+//     frames change at most once a frame, overruns at most once a line; msx_regs.v takes each through its own two-sample agreement. latest is written before
+//     seq, a few ui_clk apart.
 // Block RAM: the line buffer, 2 halves x 128 words x 128 bit written on clk and read on ui_clk (a simple dual port, 2 RAMB36 for 256 x 128).
 //
 // The job slot. One job at a time: LINE (rows s .. s+cnt-1 from the line buffer's half h, 72 words each), ZERO (rows s .. s+cnt-1 black) and DONE (latest/seq
 // of buffer b). A line whose job finds the slot busy is dropped and counted in `overruns`; the jobs at a frame's end (ZERO below the picture, DONE, ZERO above
 // the next frame in the next buffer) wait for the slot, and the writer sends them in the field's blanking lines (20 or more).
+// The two halves: a line is assembled in `half`; only a LINE job that takes it flips `half`, and the line's tail then clears the other half for the next line.
+// A dropped line, or one with no row in the frame, keeps its half (the tail clears it, the next line goes there), so the half a running job reads is never touched.
 `timescale 1ns / 1ps
 module msx_fbw #(
     parameter integer COLS = 576,
@@ -52,7 +55,6 @@ module msx_fbw #(
     input  wire         f1,
     output reg  [31:0]  frames = 32'd0,              // clk: complete frames since the reset (FRAMES, INFO)
     output reg  [15:0]  overruns = 16'd0,            // clk: lines dropped because the previous job was not done
-    output wire [31:0]  vinfo,                       // clk, quasi static: [9:0] A dots of the last line, [19:10] N lines of the last field, [29:20] lines of the last field with blanking, [30] interlace, [31] 50 Hz (>= 288 lines)
     // ---- cpu_clk values, quasi static
     input  wire [31:0]  fb_base,
     input  wire [31:0]  fb_stride,
@@ -127,8 +129,6 @@ module msx_fbw #(
     reg         in_field = 1'b0;
     reg         cap = 1'b0;                          // the line being shown is in the picture
     reg  [9:0]  ly = 10'd0;                          // index of the line in the field
-    reg  [9:0]  tot_c = 10'd0, tot_p = 10'd288;      // line starts since the field started / in the last field
-    reg  [9:0]  n_p = 10'd288;                       // N of the last field
     reg  [9:0]  a_reg = 10'd576;                     // A of the last line
     reg  [9:0]  n = 10'd0;                           // dots of this line
     reg  signed [11:0] xo = 12'sd0;                  // the column of the next dot
@@ -147,7 +147,6 @@ module msx_fbw #(
     localparam [2:0] SQ_IDLE = 3'd0, SQ_BOT = 3'd1, SQ_DONE = 3'd2, SQ_TOP = 3'd3;
     reg  [1:0]  sq_buf = 2'd0;
     reg  [9:0]  bot_s = 10'd0, bot_n = 10'd0, top_n = 10'd0;
-    assign vinfo = {tot_p >= 10'd288, il_f, tot_p, n_p, a_reg};
 
     // arithmetic of the moment (13 bit signed)
     wire signed [12:0] ly2   = $signed({2'b00, ly, 1'b0});
@@ -180,7 +179,6 @@ module msx_fbw #(
 
         // ---- stage A: the line and field events of a new dot
         if (ls) begin
-            tot_c <= (tot_c == 10'h3FF) ? tot_c : tot_c + 10'd1;
             n <= 10'd0;
             acc <= 128'd0;
             xo <= dx_w[11:0];
@@ -190,7 +188,6 @@ module msx_fbw #(
                 cap <= 1'b0;
                 if (in_field) begin                              // the field's end: the first blank line after the picture
                     in_field <= 1'b0;
-                    n_p <= nf_w[9:0];
                     if (il_f && up_f) pair_open <= 1'b1;         // the first field of a frame: the second one completes it
                     else begin
                         pair_open <= 1'b0;
@@ -207,7 +204,6 @@ module msx_fbw #(
                     in_field <= 1'b1;
                     ly <= 10'd0;
                     cap <= 1'b1;
-                    tot_p <= tot_c; tot_c <= 10'd1;
                     il_f <= interlace;
                     up_f <= interlace & (f1_vb == UPPER_F1);
                 end else cap <= 1'b0;
@@ -246,12 +242,11 @@ module msx_fbw #(
                 end
             end else tst <= T_JOB;
         end
-        T_JOB: begin
-            if (t_cnt != 10'd0) begin
-                if (slot_free) issue(J_LINE, t_row, t_cnt, fwb, half);
-                else overruns <= overruns + 16'd1;
-            end
-            half <= ~half;
+        T_JOB: begin                                             // the half flips only when a job takes it: a dropped line (slot busy) or a line outside the rows
+            if (t_cnt != 10'd0 && slot_free) begin               // keeps its half, so T_FILL clears that one and never the half the running job reads
+                issue(J_LINE, t_row, t_cnt, fwb, half);
+                half <= ~half;
+            end else if (t_cnt != 10'd0) overruns <= overruns + 16'd1;
             fz <= 7'd0;
             tst <= T_FILL;
         end

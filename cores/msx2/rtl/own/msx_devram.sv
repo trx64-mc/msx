@@ -33,8 +33,9 @@
 //   0040-007F FLASH   the table flash_area[4] (package.sv flash_area_t), entry n at 0040 + 16n: byte 0 en (b0), 1..4 addr[26:0], 5..7 lo[22:0], 8..10 size[16:0]
 //                     (little endian); nothing else reads it: the app writes it at a load (the loader, R1, ties its own flash_area off)
 // Two clocks and a third: cpu_clk (the registers), msx_free (the gate's term: dev_win), clk = msx_clk (everything that touches the machine). Crossings, each of them
-// a toggle or a level through two flops on the receiving clock; the data beside a toggle is set a clock before it and kept until its acknowledge; msx.xdc's one
-// asynchronous group covers the paths. dev_win stays up while the machine side is busy (LEAVE counts advanced clocks), so the gate never closes under the FSM.
+// a toggle or a level through two flops on the receiving clock. A request's data (SEL, ADDR, DIN, GO) is set a cpu_clk before req_tgl moves and kept until the
+// acknowledge; the answer (c_dout) moves at the same msx_clk edge as ack_m, and cpu_clk takes it in the clock after ack_s[1] shows the toggle, two cpu_clk after
+// the first flop: that is its time to settle. msx.xdc's one asynchronous group covers the paths. dev_win stays up while the machine side is busy (LEAVE counts advanced clocks), so the gate never closes under the FSM.
 module msx_devram (
     // cpu_clk: the register window
     input                       cpu_clk,
@@ -99,7 +100,7 @@ module msx_devram (
         case (g_st)
             2'd1: begin req_tgl <= ~req_tgl; g_st <= 2'd2; end      // one clock after the data
             2'd2: if (ack_s[1] == req_tgl) begin
-                dout_c <= dout_m;                                    // stable: set before the acknowledge toggled
+                dout_c <= dout_m;                                    // moved with the acknowledge on msx_clk, two cpu_clk ago at least (ack_s)
                 if (inc_r) addr_r <= addr_r + 11'd1;
                 busy_r <= 1'b0;
                 g_st   <= 2'd0;
@@ -199,25 +200,28 @@ module msx_devram (
 
     // FLMAP: the 2 x 128 marks as eight banks of 32 x 1 distributed RAM; bank b at address {cartridge, k} is bit b of byte k, i.e. chip block 8k + b. The banks share one
     // write address and have a write enable each: a window byte writes all eight, a mark one. A flash hit of entry n waits in mk_p[n] / mk_b[n] until the port takes it
-    // (the lowest entry first, one per clock, the clock after the hit); a window write of FLMAP waits in S_A0 while a mark waits, so the marks are written after it, as the
-    // marks won over a window write of the same clock before. A pending mark of an entry is replaced by the entry's next hit: with areas that do not overlap (at most one
-    // hit per flash write) the port takes every mark the clock after its hit, so none is replaced unwritten.
+    // (the lowest entry first, one per clock, the clock after the hit). A window write of FLMAP (S_A0, one clock) has the port first and the waiting marks follow, so a
+    // mark always lands after a window write it meets: the mark wins, as it won over a window write of the same clock before. (Turn 4 let the window write wait behind
+    // the marks instead, so a flash write held across it lost its mark: review m1-turn4 R8 (b), sim/nv.) A pending mark of an entry is replaced by the entry's next
+    // hit: with areas that do not overlap (at most one hit per flash write) the port writes a mark in the clock after its last hit (two after, behind a window
+    // write), and the flash engine drops its request for at least a clock between two writes (flash.sv:220-232), so the next write's hit replaces nothing unwritten.
     logic [3:0] mk_p = 4'd0;
     logic [6:0] mk_b[4];
     initial for (int n = 0; n < 4; n++) mk_b[n] = 7'd0;
     wire  [1:0] mk_n   = mk_p[0] ? 2'd0 : mk_p[1] ? 2'd1 : mk_p[2] ? 2'd2 : 2'd3;
     wire        mk_any = |mk_p;
     wire  [6:0] mk_blk = mk_b[mk_n];
-    wire        map_wr = wr_own && a_map && !mk_any;
-    wire  [4:0] fm_wa  = mk_any ? {mk_n[1], mk_blk[6:3]} : c_addr[4:0];
+    wire        map_wr = wr_own && a_map;                    // the window's byte: the port is its in this clock
+    wire        mk_wr  = mk_any && !map_wr;                   // else the lowest waiting mark
+    wire  [4:0] fm_wa  = map_wr ? c_addr[4:0] : {mk_n[1], mk_blk[6:3]};
     logic [7:0] fm_q;
     genvar gb;
     generate
         for (gb = 0; gb < 8; gb++) begin : g_fm
             (* ram_style = "distributed" *) logic fm [32];
             initial for (int k = 0; k < 32; k++) fm[k] = 1'b0;
-            wire fm_we = mk_any ? mk_blk[2:0] == 3'(gb) : map_wr;
-            always_ff @(posedge clk) if (fm_we) fm[fm_wa] <= mk_any | c_din[gb];
+            wire fm_we = map_wr | (mk_wr && mk_blk[2:0] == 3'(gb));
+            always_ff @(posedge clk) if (fm_we) fm[fm_wa] <= map_wr ? c_din[gb] : 1'b1;
             assign fm_q[gb] = fm[c_addr[4:0]];
         end
     endgenerate
@@ -281,7 +285,7 @@ module msx_devram (
                 mk_p[n]          <= 1'b1;
                 mk_b[n]          <= fl_blk[n];
                 dirty[1 + n / 2] <= 1'b1;
-            end else if (mk_any && mk_n == 2'(n)) mk_p[n] <= 1'b0;
+            end else if (mk_wr && mk_n == 2'(n)) mk_p[n] <= 1'b0;
 
         // a write that reaches a RAM while sram_init runs is wiped by the fill
         if (st == S_A1 && c_we && !own && sram_init) lost <= 1'b1;
@@ -304,7 +308,7 @@ module msx_devram (
                     st <= S_A0;
                 end
             end
-            S_A0: if (!(wr_own && a_map && mk_any)) begin           // the port gets its address (a write of FLMAP waits for the pending marks)
+            S_A0: begin                                              // the port gets its address (a write of FLMAP takes FLMAP's port in this clock: map_wr)
                 nvram_dev.addr <= c_addr;
                 nvram_dev.sel  <= c_sel;
                 nvram_dev.din  <= c_din;

@@ -15,6 +15,7 @@
 // (a large core). What the core does not use sits at the idle value of the host's decoupler: no drive, no IEC, no cartridge port. The sound is the machine's (msx_audio).
 // Network, USB and SD are the host's (the app uses them through the base); the way back to the host menu is the ICAP loader of the host top.
 `timescale 1ns / 1ps
+`default_nettype none                                 // a net used before its declaration is an error here (review m1-turn4 R5); reset to wire at the end
 module layer2_msx (
     input  wire IEC_ATN_I,
     input  wire IEC_CLOCK_I,
@@ -287,6 +288,8 @@ module layer2_msx (
     wire [63:0] rt_x;
     wire        rt_tgl, rt_ack_tgl;
     wire [64:0] rtc;
+    wire        mem_stall, mem_idle_c;                 // block 5 (msx_mem, below): the cache's miss / the write queue, and STATUS b7
+    wire        dev_win;                               // block 7 (msx_devram inside msx_top, below): the device-RAM window keeps the gate open
     wire        held = halt_q & (ack_c | ~locked_c);
     msx_clk clk_i (
         .cpu_clk(cpu_clk), .cpu_rst(cpu_rst),
@@ -322,7 +325,6 @@ module layer2_msx (
     wire [7:0]  fw_wdata;
     wire        ms_we, ms_re, mm_we, mm_re, dk_we, dk_re, nv_we, nv_re;
     wire [7:0]  nv_rdata;
-    wire        dev_win;
     wire [7:0]  ms_rdata;
     wire [7:0]  dk_rdata;
     wire [7:0]  mm_rdata;
@@ -356,7 +358,7 @@ module layer2_msx (
     wire [5:0]  joy_a, joy_b;
     wire [24:0] ps2_mouse;
     // ---------------------------------------------------------------- block 5: the memory (rtl/msx_mem.v cache + write queue, rtl/msx_ddr.v hub, rtl/msx_avl.sv Avalon slave of ddram.sv)
-    wire        mem_stall, mem_idle_c, dd_fq_we, dd_cc_tgl, cpu_acc_start;
+    wire        dd_fq_we, dd_cc_tgl, cpu_acc_start;
     wire [167:0] dd_fq_wd;  wire [4:0] dd_fq_cnt;  wire [127:0] dd_cc_line;
     wire [26:0] t_size;  wire t_go, t_clr;  wire [7:0] t_stat;
     wire        tp_req, tp_we, tp_done;  wire [22:0] tp_line;  wire [127:0] tp_wdata, rd_line;  wire [15:0] tp_mask;
@@ -452,12 +454,11 @@ module layer2_msx (
         if (rst_core) fbw_rs <= 2'b11;
         else fbw_rs <= {fbw_rs[0], 1'b0};
     wire        fbw_rst = fbw_rs[1] | m_reset_hold | m_load_hold;
-    wire [31:0] vinfo;
     msx_fbw #(.COLS(576), .ROWS(576)) fbw (
         .clk(msx_clk), .rst(fbw_rst),
         .ce_pix(video_ce_pix), .vr(video_r), .vg(video_g), .vb(video_b), .hblank(video_hblank), .vblank(video_vblank),
         .interlace(video_interlace), .f1(video_f1),
-        .frames(frames), .overruns(fb_over), .vinfo(vinfo),
+        .frames(frames), .overruns(fb_over),
         .fb_base(fb_base), .fb_stride(fb_stride),
         .ui_clk(ui_clk), .ui_rst(ui_rst), .fb_latest(fb_latest), .fb_seq(fb_seq),
         .e_addr(e_addr), .e_cmd(e_cmd), .e_en(e_en), .e_rdy(e_rdy),
@@ -587,3 +588,4 @@ module layer2_msx (
     assign win_port_we = 1'b0;
 
 endmodule
+`default_nettype wire

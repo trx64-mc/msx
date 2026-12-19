@@ -11,8 +11,10 @@
 // the machine runs from the DDR2. A command is one 128-bit word of 16 bytes (c_addr = {0, line[22:0], 3'b000}: 16-bit word address, low 3 bits 0).
 //
 // The command FIFO: 16 entries x 168 bits in distributed RAM (block RAM is spent: 9.2 / 6.2), written on `fclk` (msx_free) and read asynchronously on
-// ui_clk; two gray pointers of 5 bits cross by two flops each. An entry is written one fclk before its pointer moves and is not overwritten before the
-// read pointer has come back (the writer counts entries with the synchronised read pointer, so its count is never lower than the real one).
+// ui_clk; two gray pointers of 5 bits cross by two flops each. An entry is written at the same fclk edge as its pointer moves; the read side sees the new
+// pointer only through wp_s1 and wp_s2 and reads the entry in the clock after wp_s2 changed, so the entry has two ui_clk to settle before it is taken (the
+// margin is the synchroniser's, msx.xdc times no path between the clocks). It is not overwritten before the read pointer has come back (the writer counts
+// entries with the synchronised read pointer, so its count is never lower than the real one).
 //   entry[167]      1 = fill (read a line), 0 = write
 //   entry[166:144]  system line = sysaddr[26:4]; the DDR2 line is that + 0x200000 (0x02000000 + sysaddr, 3.2)
 //   entry[143:16]   write data

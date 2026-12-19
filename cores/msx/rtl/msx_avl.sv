@@ -2,8 +2,10 @@
 // The tape's DDR2 path of the MSX core (docs/specs/msx-architecture.md 3.5). Own file of this core.
 //
 // ddram.sv (vendored, unchanged, inside msx_top on msx_clk) is the cassette's memory: tape.sv reads the .CAS through it. This module is the Avalon side
-// ddram.sv talks to (DDRAM_*) on msx_clk and the client of the hub (msx_ddr.v) on ui_clk. Requests and answers cross by toggles; the data beside a toggle is
-// set before it and held until the answer, so a stopped msx_clk loses nothing.
+// ddram.sv talks to (DDRAM_*) on msx_clk and the client of the hub (msx_ddr.v) on ui_clk. Requests and answers cross by toggles; the data beside a toggle moves
+// at the same edge as the toggle and is held until the answer. The receiver takes the data when its three-flop synchroniser shows the edge (flops 2 and 3
+// differ), i.e. two of its clocks after the first flop saw the toggle: that is the data's time to settle (msx.xdc times no path between the clocks). A stopped
+// msx_clk loses nothing.
 //
 // Avalon (ddram.sv:101-143): ddram raises RD or WE for one clock when BUSY is low; BUSY here rises in the clock after, stays up until the request is
 // answered; a read's 64 bits come with one clock of DOUT_READY (ddram.sv:96-100 takes them while BUSY is high or low).
@@ -102,7 +104,7 @@ module msx_avl (
         if (ui_rst) tp_req <= 1'b0;
         else begin
             if (!tp_req && (rq_s[2] != rq_s[1])) begin
-                // the request's fields were set on msx_clk before the toggle and stay until the answer
+                // the request's fields moved with the toggle on msx_clk (two ui_clk ago at least: rq_s) and stay until the answer
                 tp_req   <= 1'b1;
                 tp_we    <= a_we;
                 tp_line  <= {3'b001, 4'd0, a_w[16:1]};          // 0x01000000 >> 4 = 0x100000, the cassette area's line
@@ -112,7 +114,7 @@ module msx_avl (
             if (tp_req && tp_done) begin
                 tp_req <= 1'b0;
                 if (!tp_we) rd64 <= a_w[0] ? rd_line[127:64] : rd_line[63:0];
-                dn_tgl <= ~dn_tgl;
+                dn_tgl <= ~dn_tgl;                               // with rd64; msx_clk takes rd64 two clocks after dn_s[0] saw the toggle
             end
         end
     end

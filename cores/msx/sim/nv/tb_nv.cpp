@@ -3,7 +3,11 @@
 // msx_devram + the app model nv_app.cc (arm B), then the images each wrote, byte by byte, and the state each load leaves. Heavy: run it in night mode (nv.sh).
 //   tb_nv [--control N] [--scenario S] [--rounds R] [--seed X]
 // Controls (each must turn the bench red): 1 the app reads system memory with the write queue not empty, 2 the app leaves an owner out of a save, 3 one byte of an image changed,
-// 4 the window term of the gate tied 0 (the save never starts under halt), 5 the CPU hold not shown (the check "READY implies the CPU is held" fires), 6 a dirty owner masked out of a DIRTY save.
+// 4 the window term of the gate tied 0 (the save never starts under halt), 5 the CPU hold not shown (the check "READY implies the CPU is held" fires), 6 a dirty owner masked out of a DIRTY save,
+// 7 the FLASH readback expects one field byte one bit wider (byte 4: 0Fh), 8 the flash write ends before the window's FLMAP write instead of being held across it (the window's byte then
+// overwrites the mark, the check of (b) must see the lost bit).
+// Besides the images, three paths of msx_devram that no image reaches (review m1-turn4 R8), once per scenario after the first load: (a) the FLASH table read back, (b) a window write of FLMAP
+// while a flash write's mark waits for FLMAP's port, (c) two flash areas that overlap (scenario "overlap": one write hits two entries, two marks wait at once).
 #include "Vtb_nv.h"
 #include "verilated.h"
 #include "nv_app.h"
@@ -244,7 +248,72 @@ static void compare_mem(const char *what)
 static void freeze() { t->halt = 1; for (int i = 0; i < 30; i++) edge_cpu(); CHECK(!t->run, "the gate is open under halt before the window"); }
 static void thaw()   { t->halt = 0; for (int i = 0; i < 30; i++) edge_cpu(); }
 
-static void run_scenario(const char *name, const NvCfg &c, int rounds)
+// ---- (a) the FLASH table (own space 0040-007F) read back. Expected from flash_area_t's fields, not from msx_devram: entry byte 0 en (1 bit), 1..4 addr (27), 5..7 lo (23),
+//      8..10 size (17), the rest of the 16 bytes nothing; a byte reads the bits its field holds, the others 0. Two passes (all ones, random), then the scenario's table again.
+static uint8_t fa_keep(int k)
+{
+    static const struct { int byte0, bits; } f[4] = {{0, 1}, {1, 27}, {5, 23}, {8, 17}};
+    for (const auto &x : f) {
+        int b = (k - x.byte0) * 8;                                 // the field's bit that byte k starts with
+        if (b >= 0 && b < x.bits) return x.bits - b >= 8 ? 0xFF : (uint8_t)((1u << (x.bits - b)) - 1);
+    }
+    return 0;
+}
+static void check_fa_readback(const NvCfg &c)
+{
+    freeze();
+    CHECK(nv_open(bio), "FLASH readback: the window does not open");
+    for (int pass = 0; pass < 2; pass++) {
+        uint8_t w[64];
+        for (int i = 0; i < 64; i++) w[i] = pass ? (uint8_t)(rng() & 0xFF) : 0xFF;
+        for (int i = 0; i < 64; i++) CHECK(nv_dev_wr(bio, 3, 0x40 + i, w[i]), "FLASH readback: the write of %02x does not end", 0x40 + i);
+        for (int i = 0; i < 64; i++) {
+            uint8_t v = 0, keep = fa_keep(i & 15);
+            if (control == 7 && (i & 15) == 4) keep = 0x0F;
+            CHECK(nv_dev_rd(bio, 3, 0x40 + i, v), "FLASH readback: the read of %02x does not end", 0x40 + i);
+            CHECK(v == (w[i] & keep), "FLASH readback: byte %02x reads %02x, %02x expected (written %02x)", 0x40 + i, v, w[i] & keep, w[i]);
+        }
+    }
+    CHECK(nv_set_tables(bio, c), "FLASH readback: the scenario's table is not written back");   // FLMAP cleared too: no flash write has come since the load
+    CHECK(nv_close(bio), "FLASH readback: the window does not close");
+    thaw();
+}
+
+// ---- (b) a window write of FLMAP while a mark waits for FLMAP's port. The flash engine holds its request until done (flash.sv:220-232); here arm B's request is raised
+//      before GO and held 24 machine clocks, so the window's write meets marks that are set again in every clock. The byte written is the map as it stands with the block's
+//      bit cleared: the mark must land after it (the block marked, as arm A, which gets the same flash write, has it), and the access must end inside the hold.
+static void check_map_behind_mark(const NvCfg &c)
+{
+    int n = -1;
+    for (int i = 0; i < 4 && n < 0; i++) if (c.fa[i].en) n = i;
+    if (n < 0) return;
+    uint32_t off = 0x2345u % (c.fa[n].size << 13);
+    uint32_t a = c.fa[n].addr + off, chip = c.fa[n].lo + off;
+    unsigned blk = chip >> 16, mk = (n / 2) * 16 + (blk >> 3);
+    uint8_t bit = (uint8_t)(1u << (blk & 7)), m0 = 0, v = 0, d = (uint8_t)(rng() & 0xFF);
+    freeze();
+    CHECK(nv_open(bio), "FLMAP behind a mark: the window does not open");
+    CHECK(nv_dev_rd(bio, 3, mk, m0), "FLMAP behind a mark: the first read does not end");
+    for (int i = 0; i < 4000 && (bio.rd(NV_STATUS) & NVS_BUSY); i++) bio.idle(1);
+    bio.wr(NV_SEL, 3); bio.wr(NV_ADDR, mk & 0xFF); bio.wr(NV_ADDR + 1, 0); bio.wr(NV_DIN, m0 & ~bit);
+    memA[a % MEM] = d; qB.push_back({free_edges + QDELAY, a, d});
+    t->b_fl_we = 1; t->b_fl_addr = a;
+    if (control == 8) { edge_b(); edge_b(); edge_b(); t->b_fl_we = 0; for (int i = 0; i < 8; i++) edge_b(); }
+    else for (int i = 0; i < 4; i++) edge_b();
+    bio.wr(NV_GO, 1);
+    for (int i = 0; i < 24; i++) edge_b();
+    bool in_hold = !(bio.rd(NV_STATUS) & NVS_BUSY);
+    t->b_fl_we = 0;
+    for (int i = 0; i < 4; i++) edge_b();
+    if (control != 8) CHECK(in_hold, "FLMAP behind a mark: the window write did not end while the flash write was held");
+    CHECK(nv_dev_rd(bio, 3, mk, v), "FLMAP behind a mark: the read back does not end");
+    CHECK(v == (m0 | bit), "FLMAP behind a mark: byte %02x reads %02x, %02x expected (the window wrote %02x, the flash write marks block %u)", mk, v, m0 | bit, m0 & ~bit, blk);
+    CHECK(nv_close(bio), "FLMAP behind a mark: the window does not close");
+    thaw();
+    t->a_fl_we = 1; t->a_fl_addr = a; edge_a(); edge_a(); edge_a(); t->a_fl_we = 0; edge_a(); edge_a();
+}
+
+static void run_scenario(const char *name, const NvCfg &c, int rounds, uint32_t overlap)
 {
     printf("scenario %s\n", name);
     for (size_t i = 0; i < MEM; i++) memA[i] = memB[i] = rng() & 0xFF;
@@ -259,6 +328,9 @@ static void run_scenario(const char *name, const NvCfg &c, int rounds)
     a_load();
     bool ex[3] = {false, false, false};
     CHECK(nv_load(bio, c, fileB, ex), "arm B: the first load (no images) does not end");
+    check_fa_readback(c);                                          // (a)
+    check_map_behind_mark(c);                                      // (b)
+    if (overlap) notice(0, overlap, rng() & 0xFF, true);           // (c): this address lies in two areas, both entries hit and wait at once; the stimulus adds random ones
     for (int r = 0; r < rounds && !fails; r++) {
         bool all = (r % 3) == 0;
         bool tail = control == 1;
@@ -351,9 +423,14 @@ int main(int argc, char **argv)
     NvCfg s4; s4.sram_kb[0] = 2; s4.sram_addr[0] = 0x140000;
     NvCfg s5; s5.matsu = true; s5.sram_kb[0] = 2; s5.sram_addr[0] = 0x150000;
     s5.fa[2] = {true, 0x500000, 0x00000, 0x10}; s5.fa[3] = {true, 0x580000, 0x20000, 0x10};   // a cartridge B with flash only, the second area behind the first
-    struct { const char *n; NvCfg c; } sc[] = { {"machine: SRAM, RTC, Matsushita, S1985", s1}, {"RTC, cartridge A: SRAM and two flash areas, B: flash", s2},
-        {"Matsushita, S1985, cartridges with SRAM", s3}, {"SRAM only", s4}, {"Matsushita, flash on B only", s5} };
-    for (auto &s : sc) if (only.empty() || only == s.n || only == std::string(1, s.n[0])) run_scenario(s.n, s.c, rounds);
+    // (c) cartridge A's two areas overlap in system memory 0x210000-0x21FFFF: entry 0 maps it to chip blocks 1, entry 1 to block 4 (both bits of FLMAP byte 0), so a write there
+    // marks two blocks in one clock; each chip block still has one system address (block 1 only through entry 0, 4 only through entry 1), so both arms' images are defined
+    NvCfg s6; s6.sram_kb[2] = 8; s6.sram_addr[2] = 0x160000;
+    s6.fa[0] = {true, 0x200000, 0x00000, 0x10}; s6.fa[1] = {true, 0x210000, 0x40000, 0x10};
+    struct { const char *n; NvCfg c; uint32_t ov; } sc[] = { {"machine: SRAM, RTC, Matsushita, S1985", s1, 0}, {"RTC, cartridge A: SRAM and two flash areas, B: flash", s2, 0},
+        {"Matsushita, S1985, cartridges with SRAM", s3, 0}, {"SRAM only", s4, 0}, {"Matsushita, flash on B only", s5, 0},
+        {"overlap: cartridge A with two flash areas over each other, B: SRAM", s6, 0x218000} };
+    for (auto &s : sc) if (only.empty() || only == s.n || only == std::string(1, s.n[0])) run_scenario(s.n, s.c, rounds, s.ov);
     t->final(); delete t;
     if (fails) { printf("tb_nv: %d check(s) FAILED\n", fails); return 1; }
     printf("tb_nv: all checks passed\n");

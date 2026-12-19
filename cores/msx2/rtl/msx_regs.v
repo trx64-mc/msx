@@ -180,7 +180,8 @@ module msx_regs #(
     // ---------------------------------------------------------------- the key event path: KEY (one pending event) and RAWKEY (a queue of 16)
     // One event at a time is in flight to msx_clk.v: its data is set, one cpu_clk later kx_tgl moves, and the machine's acknowledge toggle comes back
     // (kx_ack_tgl, two flops). A pending KEY event goes first. The RAWKEY event in flight stays in the queue until it is acknowledged, so the count
-    // the app reads covers it.
+    // the app reads covers it. KEY holds one event: a KEY_HI write while one is still pending replaces it, so the app writes KEY only with STATUS b4 low
+    // (app/lib/msxkbd.cc does); a KEY_HI write in the clock the pending event leaves for the crossing stays pending (key_hi_w).
     reg [7:0]  kstage = 8'd0;
     reg [9:0]  kdata = 10'd0;
     reg        kpend = 1'b0;
@@ -190,6 +191,7 @@ module msx_regs #(
     reg [1:0]  kx_st = 2'd0;                         // 0 idle, 1 data set (the toggle moves next), 2 waiting for the acknowledge
     reg        kx_raw = 1'b0;                        // the event in flight is the queue's
     (* ASYNC_REG = "TRUE" *) reg [1:0] ka_s = 2'b00;
+    wire       key_hi_w = wr0 && off == R_KEY_HI;
     wire       rk_push = wr0 && off == R_KEY_RAWKEY && rk_cnt != 5'd16;
     wire       rk_done = kx_st == 2'd2 && ka_s[1] == kx_tgl && kx_raw;
     wire       key_busy = kpend || kx_st != 2'd0 || rk_cnt != 5'd0;
@@ -295,8 +297,9 @@ module msx_regs #(
         rk_cnt <= rk_cnt + (rk_push ? 5'd1 : 5'd0) - (rk_done ? 5'd1 : 5'd0);
         case (kx_st)
             2'd0: begin
-                if (kpend) begin
-                    kx_data <= kdata; kpend <= 1'b0; kx_raw <= 1'b0; kx_st <= 2'd1;
+                if (kpend) begin                                 // a KEY_HI write in this clock keeps kpend: its event (the new kdata) goes next
+                    kx_data <= kdata; kx_raw <= 1'b0; kx_st <= 2'd1;
+                    if (!key_hi_w) kpend <= 1'b0;
                 end else if (rk_cnt != 5'd0) begin
                     kx_data <= {~rk_q[rk_rp][7], 2'b00, rk_q[rk_rp][6:0]}; kx_raw <= 1'b1;   // the vendored keyboard's form {pressed, 00, code}
                      kx_st <= 2'd1;
