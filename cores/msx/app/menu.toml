@@ -1,0 +1,31 @@
+# The menu record of the MSX library (lib/msx.cc, sdk.toml `menu`): the F5 list of all 252 machines. The rows are the text of the state msx.machines (lib/msxapp.cc
+# list_rows: value TAB label TAB right TAB tone TAB lines; the value is the machine's index in the table); RETURN on a row calls msx.pick with that row, which stores
+# the choice (machine.sel in the core's folder) and resets the machine; a machine of the other core's bitstream is refused with a message and changes nothing (9.4).
+[[tab]]
+area = "F5"
+id = "machine"
+name = "Machine"
+widget = "nodes"
+
+[[node]]
+anchor = "F5/machine"
+kind = "state"
+label = "Machine"
+state = "msx.machine"
+order = 1
+
+[[node]]
+anchor = "F5/machine"
+kind = "list"
+label = "Choose a machine"
+state = "msx.machines"
+op = "msx.pick"
+ui = { empty = "No machines" }
+order = 2
+
+[[node]]
+anchor = "F5/machine"
+kind = "state"
+label = "Last load"
+state = "msx.status"
+order = 3

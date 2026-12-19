@@ -281,7 +281,8 @@ def build(pack_dir, workdir):
         builtin = all(g.refs[r][0] in cbios for r in m.refs)
         at = len(ops_all)
         ops_all += m.ops
-        machines.append(dict(id=mid, name=g.string(stem), vendor=g.string(vendor), gen=gen, video=video, kbd=kbd, builtin=int(builtin), at=at))
+        machines.append(dict(id=mid, name=g.string(stem), vendor=g.string(vendor), gen=gen, video=video, kbd=kbd, builtin=int(builtin), at=at,
+                             files=sorted({g.refs[r][1] for r in m.refs}) if builtin else []))
     fws = {}
     for region, path in msxoracle.fw_files(pack_dir).items():
         fws[region] = firmware(g, region, path)
@@ -347,11 +348,17 @@ def main():
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--pack-dir", default=msxoracle.PACK_DIR)
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--cbios", action="store_true", help="print, per bitstream (1 msx, 2 msx2), the C-BIOS ROM files its machines name: `<bitstream> <file>` a line (make_files.py: record 8)")
     a = ap.parse_args()
     import tempfile
     with tempfile.TemporaryDirectory(prefix="mkmachines-") as work:
         g, machines, out_ids, ops, fws, names = build(a.pack_dir, work)
         text = render(g, machines, out_ids, ops, fws, names)
+    if a.cbios:
+        seen = sorted({(1 if m["gen"] == 1 else 2, f) for m in machines for f in m["files"]})
+        for bs, f in seen:
+            print(bs, f)
+        return
     stat = "%d machines, %d out, ops %d bytes, refs %d, pool %d, layouts %d, chars %d, fw EN %d JP %d" % (
         len(machines), len(out_ids), len(ops), len(g.refs), len(g.pool), len(g.layouts), len(g.chars), len(fws["EN"]), len(fws["JP"]))
     if a.check:

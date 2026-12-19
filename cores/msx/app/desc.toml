@@ -1,6 +1,7 @@
 # Made from the example core's file (cores/example/app/desc.toml). Owned by this core, yours to change; it is not part of the host contract.
-# What this file fixes: a 352 x 200 RGB565 picture ([video] w and h: the frame writer's COLS and LINES, the register block's PIX_W and GEOM_LINES), shown 3 x 3
-# for 1920 x 1080, four buffers at the reset values of FB_BASE and FB_STRIDE.
+# What this file fixes: a 576 x 576 RGB565 picture ([video] w and h: the frame writer's COLS and ROWS in rtl/msx_fbw.v, the register block's PIX_W and GEOM_LINES), four buffers at
+# the reset values of FB_BASE and FB_STRIDE. The picture is a grid of the V99's dots by doubled lines; its pixel is shown 4 : 3 (width : height, aspect_x / aspect_y, the VIC-20
+# core's mechanism, T272): the 4 : 3 of a PAL TMS9918 pixel on a television is about 1.37 : 1. This is a proposal for the board test, not a measured decision (docs/handover/m1-app.md).
 #
 # The description of the MSX core (record 6 of its .cor, compiled by the SDK's tools/descrec.py): its identity, the library that is its
 # code, the picture, Freeze, the menu. The registers are named as "block.property" of gateware.toml. `bin/menusim --desc app/desc.toml` of the
@@ -21,13 +22,15 @@ caps = []                     # no drive, no cartridge, no medium of the core's 
 service_op = "msxkbd.poll"    # the C64 keyboard (lib/msxkbd.cc): read and typed into the matrix every 5 ms while the machine runs
 service_period_ms = 5
 
-# 352 x 200 shown 3 x 3 (1056 x 600), centred on 1920 x 1080; the buffers are the reset values of FB_BASE / FB_STRIDE (cores/msx/rtl/msx_regs.v)
+# 576 x 576 at scale 1 with a 4 : 3 pixel (768 x 576), centred on 1920 x 1080; the buffers are the reset values of FB_BASE / FB_STRIDE (cores/msx/rtl/msx_regs.v)
 [video]
-w = 352
-h = 200
-scale = 3
-x0 = 432
-y0 = 240
+w = 576
+h = 576
+scale = 1
+aspect_x = 4
+aspect_y = 3
+x0 = 576
+y0 = 252
 fb_base = "video.fb_base.reset"
 fb_stride = "video.fb_stride.reset"
 nbuf = 4

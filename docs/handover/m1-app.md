@@ -1,0 +1,25 @@
+# WP9a: app core for the first picture (branch m1-app, from m1 18a2506)
+
+## Done
+- `lib/msxapp.{h,cc}` (host-testable): machine choice (`<core folder>/machine.sel`, the id "Vendor/Name"), ROM lookup by openMSX name in own `roms/` then the other core's folder (4.4), packs from `msxpack`, load through `msxload` (mem_limit = the hole of 3.2), errors as text (missing ROM: file name + SHA1; other core's machine: the sentence of 9.4; loader errors by `error_text`), the F5 rows (252, other core marked `disabled`, current `cyan`).
+- `lib/msx.cc`: `release` hook loads the chosen machine while held, hands layout + character table to `msxkbd`, then releases; a failure keeps it held (b0), message = hook message + `ctx->notice` + state `msx.status`. `init` writes the status word once per app start (zeros, MiSTer's start values) and commits. Op `msx.pick` (stores the choice, `machine.cold_reset`), states `msx.machine`, `msx.machines`, `msx.status`.
+- `menu.toml` (library menu, merged into record 6 - checked with cor_pack's `toml_b_libs`/`merge_menus`): F5 tab "Machine" with a list node. `sdk.toml`: msxpack/msxapp linked, `needs msxkbd`, `menu`.
+- `msxpack`: `MachineInfo::bitstream` (generation 1 -> msx, else msx2), `machine_chars`. `mkmachines.py --cbios`, `make_files.py <id> <dir>` stage record 8 (C-BIOS of that bitstream, vampier.db, notices).
+- **Review R1 fixed:** `desc.toml [video]` and `msx.cc` W/H were 352x200; now 576x576 (msx_fbw COLS/ROWS, msx_regs GEOM_LINES/PIX_W, layer2 all 576), x0/y0 centred. `msx.save` now writes the BMP row by row (a 663 KB buffer is gone). cores/msx2 regenerated, `make_variant --check` green.
+- Tests (host, run): `test_machine_app` (all 252 machines load in their bitstream, other core refused before anything is touched, lookup/other folder/missing SHA1, choice file, list, hooks on a real folder with the real C-BIOS, msx.pick), `test_msx` updated; `test_msxload`, `test_msxkbd`, `test_make_variant.py`, `mkmachines --check`, `make_variant --check`, descrec compile, `app_build --dry-run` green. Not run here: `test_pack` (python oracle), `test_machine` (Verilator), the riscv link (no toolchain locally), `ue2emu core_round` - CI.
+
+## Needs others
+- **Record 8 (integrator / upstream):** `tools/pack_core.sh` is upstream's and passes no `--files`. It must run `python3 -I cores/msx/app/tools/make_files.py <id> build/<id>/files` and give `cor_pack.py pack-large ... --files build/<id>/files`. Until then Alex copies `roms/cbios_*.rom` and `vampier.db` into the core folder by hand (`make_files.py` stages exactly that).
+- Progress line in msx.md (integrator's file).
+- No gateware change needed.
+
+## First-cut / later packages
+- Firmware pack region by keyboard (JIS -> JP); a firmware pack that cannot be written is simply not offered (WP11 says why). Cartridges A/B are `CART_TYP_EMPTY`.
+- SHA1 index / "SHA1 differs" / Scan ROM folder: WP9b (`Io::find` already gets the SHA1). No per-row "ROMs found" in the list.
+- Load runs inside the release hook with no progress display (an SD read of ~1 MB is seconds).
+- Held-mode PC layouts [87:90] (WP-R3): not done. Disk, saves, tape, mouse/joystick settings: R4/R2/WP13/WP16.
+- STATUS bit 0 of the word comes from CTRL b0; only the kana bits are ever set besides.
+
+## Alex's decisions
+- **Pixel aspect:** `aspect_x:aspect_y = 4:3` is the video coder's proposal (about a PAL TMS pixel); square 1:1 is the other. At 1080p no whole factor pair exists for 4:3 at 576 rows: the host layout decides; look at it on the board.
+- Machine choice is a file (`machine.sel`), not a settings row; confirm.

@@ -40,10 +40,13 @@ struct MachineInfo {
     uint8_t video;        // 0 not given, 1 NTSC, 2 PAL (the TMS99xx definition's MODE)
     uint8_t keyboard;     // 0 not given, 1 "50on", 2 "JIS" (the PSG definition's keyboardlayout)
     bool builtin;         // every ROM it needs is a C-BIOS ROM of the core's own record 8: no file of the user
+    uint8_t bitstream;    // the core that runs it (9.4): 1 `msx` (MSX1), 2 `msx2` (MSX2 and MSX2+); the rule is the generation, checked against the loader's device sets (test_machine_app)
 };
 
 uint32_t machine_count();
 bool machine_info(uint32_t index, MachineInfo *out);
+// The machine's character table for the keyboard (what its pack's keyboard record sends; words of 16 bits, low byte first). false: the machine has none.
+bool machine_chars(uint32_t index, const uint8_t **chars, uint32_t *nbytes);
 
 struct RomSlot {
     uint32_t ref, token, skip, dlen, padded, blocks_bytes;
