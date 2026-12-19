@@ -604,7 +604,11 @@ part of B. Figures in k LUT against the 87 % line, low / middle [the rewrites' o
   R4a's WD face and the cache: -4.5 / -3.1 / -1.7 (MSX1 without N6, above), the WD face's 0.7k-1.1k not counted. If it does not route,
   the turn's reports name where it pinches; no lossy lever.
 - **N6 and L3 decided 2026-12-19 for `msx2`** (section 8): `features = "none"` and `NO_NET` in its `core.toml` (`make_variant.py`'s table);
-  `msx` keeps the JTAG debug master and Ethernet. **L1 open** (a define): first a routing trial of `msx2` with two SCCs (turn 4).
+  `msx` keeps the JTAG debug master and Ethernet. **L1 unused** (8, decision 9): `msx2` routes with two SCCs.
+- **Measured in turn 4** (run 50482510598, `m1` 18a2506, all jobs green; the estimates above and below stay as history, they are not the
+  present figures): `msx` (`bit-msx-0653b687814da857`): 25,778 LUT (79.1 %), 36 of 75 BRAM tiles, WNS +0.217 ns, 0 routing errors.
+  `msx2` (`bit-msx2-3edab15a9e2e86e3`, N6 + L3, `N_SCC = 2`): 27,793 LUT (85.3 %; 29,158 after `opt_design`), 62.5 of 75 BRAM tiles,
+  WNS +0.104 ns, 0 routing errors. So the 87 % line holds for both, `msx2` with 1.5k under it; the 80 % line does not hold for `msx2`.
 
 The measured basis, as before the decision:
 
@@ -1133,7 +1137,10 @@ A dev build with the master is 1.0k LUT and 4 RAMB18 larger (43 certain tiles):
 9. **L1 (`N_SCC = 1`: no two SCC-class cartridges sounding at once).** L3 decided 2026-12-19 for `msx2` (above). Alex wants to see first
    whether `msx2` routes with two SCCs: turn 4 builds it with N6 + L3 and `N_SCC = 2`, and measures L1 beside it as a pass (`build.tcl`
    `lever_l1`). Under consideration, Alex's idea (as in reDIP-SID): one SCC clocked twice per sample, offset, playing both slots: two SCCs'
-   state, one datapath, so two SCCs for less LUT. Not designed or measured. **After turn 4's run.**
+   state, one datapath, so two SCCs for less LUT. Not designed or measured. **Closed for now, 2026-12-19: L1 stays unused.** Turn 4's run
+   (50482510598) routes `msx2` with two SCCs (27,793 LUT, 85.3 %, WNS +0.104 ns); its L1 pass (`N_SCC = 1` on top) gave 28,601 after
+   `opt_design` against 29,158 for the flat build, and is not needed. The serial SCC (one datapath per SCC over its 5 channels, 6 machine
+   clocks per SCC step at 21.477 MHz) is optional headroom, not needed for fit; open only if a later change takes the room.
 
 Outward requests that need Alex's OK (12), not design decisions: the licence of
 `vdp_access_slots.sv` and the header-less files (before the release text is final), the wanted core-example features.
@@ -1193,7 +1200,13 @@ Expected two coder sessions in parallel after WP3a lands (the memory block and t
 methodology and CDC), writes every cause with its file and owner into `msx.md`, the owners fix in their paths, and the next push carries
 every fix at once (skill §1a.3; read first, no lotto, skill §1). `build.tcl`'s OOC variant loop and host-switch passes are off for turns
 (they measured before a flat design existed); a lever question turns them on for one run. N6 and L3 are decided for `msx2` (2026-12-19);
-L1 waits for its routing trial with two SCCs (decision 9).
+L1 stays unused: `msx2` routed with two SCCs in turn 4 (decision 9).
+
+**Turn 4 result** (run 50482510598, `m1` 18a2506, all jobs green incl. "Emulator: msx/msx2"). First full build of both bitstreams:
+`msx` `bit-msx-0653b687814da857` 25,778 LUT (79.1 %), 36 / 75 BRAM tiles, WNS +0.217 ns; `msx2` `bit-msx2-3edab15a9e2e86e3` (N6 + L3,
+`N_SCC = 2`) 27,793 LUT (85.3 %), 62.5 / 75 tiles, WNS +0.104 ns; 0 routing errors in both. Still unproven: the devram slimming of
+`802b137` (`sim/nv`, night only); `sim/nv`, `sim/fdc`, `sim/l2`, `sim/machine` are on the night list. The board step (The board, below)
+waits for the app (WP9a, in work).
 
 **The board.** The first picture is `msx` at its first turn with WNS >= 0, **expected turn 1** (MSX1 as a dev build: -3.1k at the middle
 [-4.5..-1.7], 6.1, the WD face's saving not counted). Its app (9.3) is written in parallel and lies outside the key (`app/`, 9.4), so it
