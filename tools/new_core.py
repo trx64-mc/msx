@@ -18,6 +18,7 @@
 - the first run writes trx64.toml [fork] cores = ["<id>"] (cores/example stays: it is upstream's folder, a merge keeps it in step) and renders
   README.md, BUILD.md, CONTRIBUTING.md, PROVENANCE.md and LICENSING.md from docs/upstream/templates/<name>.in with the core's name, id and
   repository (@CORE_ID@, @CORE_NAME@, @REPO@, @UPSTREAM@); ci/lint.sh fails on any @NAME@ left;
+- every run writes the registry's current name into trx64.toml [registry] and replaces the seed's old note (trx64cfg.registry_current, registry #26);
 - a further run (cores already names a core other than example) ADDS the id to cores and leaves the five documents alone: they are the fork's
   now, one set for the whole repository. --repo is not used then. The pipeline builds every core of the list (ci/dispatch.py).
 Refuses an id that exists. Commit the result and push: the pipeline builds <id>.cor (the bitstream key is new: docs/upstream/build-local.md).
@@ -212,7 +213,7 @@ def main(argv):
     if k != 1:
         raise SystemExit("new_core: no version line in %s" % os.path.relpath(os.path.join(dst, "core.toml"), ROOT))
     open(os.path.join(dst, "core.toml"), "w", encoding="utf-8").write(t)
-    # trx64.toml: the cores line (the first core replaces the example's list, a further one is added) and the repository's name
+    # trx64.toml: the cores line (the first core replaces the example's list, a further one is added), the repository's name and the registry's
     tp = trx64cfg.path()
     t = open(tp).read()
     m = re.search(r'(?m)^cores\s*=\s*\[([^\]]*)\]', t)
@@ -225,7 +226,7 @@ def main(argv):
     if first:
         # the seed may still carry the example's old name (trx64.toml is never changed by upstream, ci/upstream.toml)
         t2 = re.sub(r'(?m)^name\s*=\s*"(?:core-example|TRX64U-MC-CoreExample)"', 'name = "%s"' % repo.split("/")[-1], t2)
-    open(tp, "w").write(t2)
+    open(tp, "w").write(trx64cfg.registry_current(t2))
     if not first:
         print("new_core: cores/%s (%s, ID %s), trx64.toml cores = [%s]; the five documents are the fork's and stay as they are" %
               (cid, name, four, ", ".join('"%s"' % c for c in cores)))

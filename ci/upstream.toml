@@ -38,12 +38,12 @@ fork = [
 # the seeds: fork paths upstream created; tools/new_core.py renders README.md, BUILD.md, CONTRIBUTING.md, PROVENANCE.md and LICENSING.md
 # from docs/upstream/templates/<name>.in
 seeds = ["trx64.toml", "README.md", "BUILD.md", "CONTRIBUTING.md", "PROVENANCE.md", "LICENSING.md"]
-# the seeds' frozen text: "<path> <git blob id>", their content at e6d295c, the state every fork was made from or merged. In upstream mode a
+# the seeds' frozen text: "<path> <git blob id>", their content at e6d295c (README.md at febe728, #21), the state every fork was made from or merged. In upstream mode a
 # seed is red when its text at HEAD is not this one (a change, a deletion), and not when a push only restores it: checked by state, not by
 # the push's diff (T321: core-example main run 50054844160 went red on a changed seed, and putting it back is itself a diff).
 frozen = [
   "trx64.toml 322112f392bf75aa95a01d5102112de20c6ab12b",
-  "README.md e2c0de42e2d7fef11e0e7a81dd779c6fe03c4626",
+  "README.md 2ab9fdfd7467a7a5cbc274476aa8a32f0e2c1e1f",
   "BUILD.md 05f831ab96da01b66abaf1b28ba4f4f12fd3be17",
   "CONTRIBUTING.md 78a4c25ae2ae9425c732d3ba982d00a89ffdd3eb",
   "PROVENANCE.md f3a986dd1b04c953f0fdc625ca89bebc9edeeafc",

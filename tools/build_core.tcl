@@ -11,6 +11,8 @@
 #   TRX_RTL       the core's RTL files (paths relative to cores/<id>/, in order)
 #   TRX_FEATURES  host blocks: a list of uci, jtag, streams (default "jtag")
 #   TRX_DEFS      extra Verilog defines for the whole design, space separated
+#   TRX_VHDL2008  true: every .vhd of TRX_RTL is read with -vhdl2008 (default: not)
+#   TRX_INCLUDE_DIRS  directories (relative to cores/<id>/) added to synth_design -include_dirs
 #   TRX_STOP      synth | place | route (default route = also writes the bitstream)
 set part xc7a50tfgg484-1
 set fpga_type 2
@@ -78,10 +80,15 @@ if {$n != 1} { error "layer2_$id.v: 'module layer2_$id ' not found exactly once"
 set fh [open $bdir/layer2_mono.v w]; puts -nonewline $fh $txt; close $fh
 set rtl {}
 if {[info exists ::env(TRX_RTL)]} { foreach f $::env(TRX_RTL) { lappend rtl $cdir/$f } }
+set v2008 {}
+if {[info exists ::env(TRX_VHDL2008)] && [string tolower $::env(TRX_VHDL2008)] eq "true"} { set v2008 -vhdl2008 }
 foreach f $rtl {
-  if {[string match *.vhd $f]} { read_vhdl -library work $f } elseif {[string match *.sv $f]} { read_verilog -sv $f } else { read_verilog $f }
+  if {[string match *.vhd $f]} { read_vhdl {*}$v2008 -library work $f } elseif {[string match *.sv $f]} { read_verilog -sv $f } else { read_verilog $f }
 }
 read_verilog $bdir/layer2_mono.v
+
+set inc [list $core .]
+if {[info exists ::env(TRX_INCLUDE_DIRS)]} { foreach d $::env(TRX_INCLUDE_DIRS) { lappend inc [file normalize $cdir/$d] } }
 
 read_xdc ddr2_pins.xdc
 read_xdc pins.xdc
@@ -89,7 +96,7 @@ read_xdc gtp_pins.xdc
 read_xdc usb_pins.xdc
 foreach x [lsort [glob -nocomplain $cdir/*.xdc]] { read_xdc $x }
 
-synth_design -top top -part $part -generic FPGA_TYPE=$fpga_type -include_dirs [list $core .] {*}$synth_defs
+synth_design -top top -part $part -generic FPGA_TYPE=$fpga_type -include_dirs $inc {*}$synth_defs
 report_utilization -file $bdir/utilization_synth.rpt
 report_utilization -hierarchical -hierarchical_depth 8 -file $bdir/utilization_hier_synth.rpt
 puts "=== core $id: synthesis done"

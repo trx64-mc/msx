@@ -20,7 +20,9 @@ The code is the evidence: the scripts, the reports of Vivado, the run's log. Rea
 - `layer2_<id>` has exactly the 247 ports of `blocks/contract/layer2_ports.txt`. `tools/build_core.sh` renames it to `layer2`.
   `python3 tools/layer2_ports.py check <id>` is the check; `decl` prints the declarations.
 - A core is `cores/<id>/`: `core.toml`, `layer2_<id>.v`, `rtl/`, `app/`, `logo/`, optional `override/` and `build.tcl`.
-- The `.cor` = bitstream + app + menu record (record 6) + icon, packed by the SDK's `cor_pack.py pack-large`, checked by `cor_pack.py check`.
+- The `.cor` = bitstream + app + menu record (record 6) + icon, packed by the SDK's `cor_pack.py pack-large`, checked by `cor_pack.py check`;
+  record 8, the files the core writes into its folder, from `core.toml` `install_dir` (a committed folder) or `install_stage` (a script that
+  writes `build/<id>/files`), one of the two (`docs/upstream/layout.md`). Neither moves the bitstream key.
 
 ## 2. Ownership: never edit upstream's paths in a fork
 
@@ -63,7 +65,7 @@ outside `upstream/`. A fork that edits an upstream path gets a conflict at the n
 
 - `ci/dispatch.py` makes the plan from `trx64.toml` and `cores/*/core.toml`; `ci/lane.sh <id> <step>` runs a step; `ci/lint.sh tree|core:<id>`.
 - The bitstream key (`ci/keys.py <id>`): the normalised content (comments and documentation out) of the core's blocks, the core without
-  `app/`, `sim/`, `logo/`, `core.toml`, the build scripts, plus the part, the image and `core.toml`'s build values. Same content = same
+  `app/`, `sim/`, `logo/`, `core.toml`, the install folder or script, the build scripts, plus the part, the image and `core.toml`'s build values. Same content = same
   key in every fork; `ci/bits.py` fetches `<prefix>bit-<id>-<key>` from the fork's releases, then upstream's.
 - `[vivado] host`: `none` (default: a missing key is red, the message says `tools/build_local.sh <id> --publish`), `local`
   (`runners/local/install.sh`, one label, no default labels, a hook that refuses all but push/dispatch of `pipeline.yml`), `ephemeral`

@@ -133,7 +133,8 @@ copy of the host under your core: the host files come from `blocks/host/` and a 
    app can make are the SDK's `api.md` and `include/` in `.sdk/trx64-sdk-<version>/` after `python3 tools/sdk_pin.py --fetch` (for
    example the wall clock of the board, `api->sys->wall_time`, for a cartridge's real-time clock).
 3. **The delivery**: the pipeline ([pipeline.md](pipeline.md)) builds the app and packs `<id>.cor` with the bitstream entry of your
-   key; a push to `main` publishes it ([releases.md](releases.md)).
+   key; a push to `main` publishes it ([releases.md](releases.md)). Files your core writes into its folder on the stick go into the `.cor`
+   by `core.toml` `install_dir` (a committed folder) or `install_stage` (a script that makes them) ([layout.md](layout.md#coretoml)).
 
 ## Return to the host
 

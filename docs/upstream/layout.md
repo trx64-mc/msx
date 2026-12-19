@@ -43,13 +43,39 @@ wrong type.
 | `[vivado]` | `host` (`none`, `local`, `ephemeral`), `runner_label`, `image`, `approvers` (GitHub user ids), `timeout_minutes` |
 | `[ephemeral]` | `types`, `locations`, `cap_minutes`, `snapshot_selector` |
 | `[sdk]` | `release` (empty: `sdk.pin`; else an SDK release to try before you move the pin) |
-| `[registry]` | `publish` (off until `tools/register.py`), `repository` (`trx64-mc/registry`), `maintainer`, `state` |
+| `[registry]` | `publish` (off until `tools/register.py`), `repository` (`trx64-mc/registry`), `maintainer`, `state`, `listed` (`hidden`, `test` or `stable`, default `stable`) |
 
 ## `core.toml`
 
 One flat table per core: `id`, `name`, `short` (1 to 4 letters, digits, `+`, `/` or `.`: the `.cor`'s short name), `version`, `experimental`, `blocks`, `features`, `defs`, `rtl`, `icon`, and
 `layer2_extra` when an override of the host top adds ports. `blocks` names the folders of `blocks/` the gateware reads. A change in
 another block does not move the core's bitstream key.
+
+Three optional build keys, for a core that was built in MultiCore with these switches. All three are part of the bitstream key.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `vhdl2008` | `false` | `true`: every `.vhd` file of `rtl` is read with `read_vhdl -vhdl2008 -library work`. |
+| `include_dirs` | `[]` | Directories relative to `cores/<id>/`, passed to `synth_design -include_dirs` (as absolute paths of the stage). |
+| `data_files` | `[]` | Files relative to `cores/<id>/`, copied into `host/` of the stage, which is Vivado's working directory (for a `$readmemh`). Two files may not share a name, and none may replace a host file. |
+
+A path stays inside `cores/<id>/`, exists, has no `..`, uses only `A-Z a-z 0-9 . _ + / -`, and is not under `app/`, `sim/`, `override/` or `logo/` (not staged, or moves no key). `include_dirs = ["."]` is the core folder itself. A wrong value stops
+the build with a message that names `core.toml` and the key.
+
+Two optional install keys, for the files a core writes into its folder on the stick: record 8 of the `.cor` (what the base does with it:
+[multicore/core-guide.md](multicore/core-guide.md), the `.cor`). A core sets one of the two, never both: the SDK's `cor_pack.py` packs one
+folder, and the script owns the folder it writes.
+
+| Key | Meaning |
+|---|---|
+| `install_dir` | A committed folder relative to `cores/<id>/` (MultiCore's key of the same name). Its files go into the `.cor` at their path below it. |
+| `install_stage` | A script relative to `cores/<id>/`. `tools/pack_core.sh` empties `build/<id>/files`, runs `python3 -I cores/<id>/<script> <id> build/<id>/files` from the repository's root, and packs what the script wrote there. A script that ships committed files too copies them itself. |
+
+The path follows the rule of the build keys (inside `cores/<id>/`, exists, no `..`, the same characters, not under `app/`, `sim/`, `override/`
+or `logo/`). Record 8 is packaging, not gateware: the install folder and the script move no bitstream key (`ci/keys.py` leaves them out), so
+`install_dir` is not the core folder itself and neither key may hold a file of `rtl`, `include_dirs` or `data_files`. A change in them reaches
+the `.cor` of the next run, which packs every core anew (a push that changes only `.md` files starts no run). Without either key the `.cor`
+has no record 8, as before. MultiCore's `install_old` (earlier shipped versions a file may replace) is not read here.
 
 ## Blocks
 

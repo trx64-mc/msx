@@ -15,7 +15,8 @@ configuration left out), puts a file that is not committed into cores/example/, 
   - the example's own files are as they were (a copy, not a move);
   - core.toml `template` is the hash of the new folder (tools/trx64cfg.py template_unchanged), and a change of the core ends the mark (T321 S8);
   - only the files git tracks are copied: the uncommitted file of cores/example/ is not in cores/tcore/, the mark holds without it (T321 review);
-  - a second core is made from the example too (it does not copy the first).
+  - a second core is made from the example too (it does not copy the first);
+  - trx64.toml: the seed's old registry name becomes trx64-mc/registry, another name stays, the seed's stale note is gone (registry #26 item 5).
 --bench also runs the new core's layer2 bench (cores/tcore/sim/l2/l2.sh, needs verilator; about a minute).
 """
 import os
@@ -137,6 +138,14 @@ def main():
         else:
             check(fn is not None and fn.group(1) == seed_name and cores_now == seed_cores + ["tcore"],
                   "trx64.toml of a fork: [fork] name stays %r (%r), tcore is added to %r (%r)" % (seed_name, fn and fn.group(1), seed_cores, cores_now))
+        # the registry line: the seed's old name becomes the new one, any other value stays; the seed's stale note is gone (registry #26 item 5)
+        def reg_repo(text):   # the repository line of the [registry] table ([releases] has one too)
+            sec = re.search(r'(?ms)^\[registry\][^\n]*\n(.*?)(?=^\[|\Z)', text)
+            return sec and re.search(r'(?m)^repository\s*=\s*"([^"]*)"', sec.group(1))
+        rs, rn = reg_repo(tseed), reg_repo(tnew)
+        want = None if rs is None else ("trx64-mc/registry" if rs.group(1) == "Jondalar/TRX64U-MC-CoreRegistry" else rs.group(1))
+        check((rn and rn.group(1)) == want and "Off until the registry repository exists" not in tnew,
+              "trx64.toml [registry] repository %r -> %r (want %r), no stale note (registry #26 item 5)" % (rs and rs.group(1), rn and rn.group(1), want))
         r = run([sys.executable, "-I", "tools/new_core.py", "second", "--four-cc", "SECD"], td)
         sec = os.path.join(td, "cores", "second", "rtl")
         check(r.returncode == 0 and os.path.isfile(os.path.join(sec, "second_pixw.v")) and not [f for f in os.listdir(sec) if f.startswith("tcore")],

@@ -138,6 +138,7 @@ jobs:
       publish: ${{ steps.cfg.outputs.publish }}
       maintainer: ${{ steps.cfg.outputs.maintainer }}
       maintained: ${{ steps.cfg.outputs.maintained }}
+      listed: ${{ steps.cfg.outputs.listed }}
       release_repository: ${{ steps.cfg.outputs.release_repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
@@ -156,6 +157,7 @@ jobs:
           print("publish=" + ("true" if r["publish"] else "false"))
           print("maintainer=" + r["maintainer"])
           print("maintained=" + (" ".join(c["fork"]["cores"]) if r["state"] == "maintained" else ""))
+          print("listed=" + (" ".join("%s=%s" % (x, r["listed"]) for x in c["fork"]["cores"]) if r["listed"] != "stable" else ""))
           print("release_repository=" + c["releases"]["repository"])   # empty: the registry reads this repository's release
           PY
 
@@ -168,12 +170,13 @@ jobs:
     if: ${{ !cancelled() && needs.prerelease.result == 'success' && needs.matrix.outputs.registry == 'true' && needs.registry_config.outputs.publish == 'true' }}
     permissions:
       contents: read
-    uses: trx64-mc/registry/.github/workflows/publish-entry.yml@02f5690c99d2cd00f9ba2dfbb02f2260ae8275c7
+    uses: trx64-mc/registry/.github/workflows/publish-entry.yml@2a65fdb24316138cc145cf82806926863e7ccc28
     with:
       release: ${{ needs.prerelease.outputs.tags }}
       release-repository: ${{ needs.registry_config.outputs.release_repository }}
       maintainer: ${{ needs.registry_config.outputs.maintainer }}
       maintained: ${{ needs.registry_config.outputs.maintained }}
+      listed: ${{ needs.registry_config.outputs.listed }}
       app-id: ${{ vars.REGISTRY_APP_ID }}
     secrets:
       REGISTRY_APP_KEY: ${{ secrets.REGISTRY_APP_KEY }}
@@ -189,7 +192,7 @@ jobs:
     if: ${{ !cancelled() && needs.matrix.result == 'success' && needs.matrix.outputs.publish == 'true' && github.ref_type == 'branch' }}
     permissions:
       contents: read
-    uses: trx64-mc/registry/.github/workflows/publish-entry.yml@02f5690c99d2cd00f9ba2dfbb02f2260ae8275c7
+    uses: trx64-mc/registry/.github/workflows/publish-entry.yml@2a65fdb24316138cc145cf82806926863e7ccc28
     with:
       cor-artifact: deliver-*
 

@@ -41,9 +41,9 @@ and the result.
 `ci/keys.py <id>` hashes the normalised content (`ci/code_hash.py`: comments and documentation drop out) of:
 
 - `blocks/<b>` for each block in `core.toml` `blocks`;
-- `cores/<id>/` without `app/`, `sim/`, `logo/` and `core.toml`, overrides included;
+- `cores/<id>/` without `app/`, `sim/`, `logo/`, `core.toml` and the install folder or script (`core.toml` `install_dir`, `install_stage`: record 8 of the `.cor`), overrides included;
 - `tools/build_core.sh`, `tools/build_core.tcl`;
-- the part, `[vivado] image`, `core.toml`'s `blocks`, `features`, `defs`, `rtl`, `layer2_extra`, and the stage path of each block.
+- the part, `[vivado] image`, `core.toml`'s `blocks`, `features`, `defs`, `rtl`, `layer2_extra`, `vhdl2008`, `include_dirs`, `data_files`, and the stage path of each block.
 
 The entry `<id>-<key>` is the release `<prefix>bit-<id>-<key>`. `ci/bits.py` looks for it in `[releases] repository` (empty: this
 repository), then in upstream. Vivado runs only for a key no release holds. A key no release holds with Vivado host `none` is red, and
@@ -119,7 +119,7 @@ pinned by its commit.
 |---|---|---|
 | `BUILDS_TOKEN` | secret | `[releases] repository` names another repository |
 | `HCLOUD_TOKEN`, `EPH_APP_KEY`, `EPH_APP_ID` (variable) | secret, variable | Vivado host `ephemeral` |
-| `REGISTRY_TOKEN` (a classic `public_repo` token), `REGISTRY_SSH_KEY` | secret | the registry call and the registration; set by `tools/register.py` |
+| `REGISTRY_TOKEN` (a classic token, scopes `public_repo` and `workflow`), `REGISTRY_SSH_KEY` | secret | the registry call and the registration; set by `tools/register.py` |
 | `REGISTRY_SSH_PUB` | variable | the registration workflow; set by `tools/register.py` |
 
 The job token (`contents: write`) makes the releases of this repository.

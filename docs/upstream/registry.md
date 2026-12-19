@@ -13,17 +13,19 @@ In your fork of this repository, on your machine, with the GitHub CLI `gh` logge
 python3 tools/register.py
 ```
 
-It makes an ed25519 signing key, opens GitHub's page for a new classic token with the scope filled in (you make the token and paste it; it
+It makes an ed25519 signing key, opens GitHub's page for a new classic token with the scopes filled in (you make the token and paste it; it
 is not shown), sets the secrets `REGISTRY_TOKEN` and `REGISTRY_SSH_KEY` and the variable `REGISTRY_SSH_PUB` in your repository, sets
-`[registry] publish = true` and `maintainer = <your login>` in `trx64.toml` (commit that), starts the workflow
+`[registry] publish = true` and `maintainer = <your login>` in `trx64.toml`, with the registry's current name `trx64-mc/registry` (commit that), starts the workflow
 `.github/workflows/registry-register.yml` and deletes the private key from your machine. It refuses to run in the example itself.
 
 The workflow reads the pushed `trx64.toml`, so commit and push the change first: the script stops and says so when the file on GitHub differs, and you start the workflow yourself with `gh workflow run registry-register.yml`.
 
 The workflow (`tools/registry_register.py`) forks the registry into your account when you have no fork and opens a pull request that adds a
-`[[maintainer]]` table to the registry's `maintainers.toml`: your login (the token's), your core ids (`cores/<id>/core.toml` of every id in
-`[fork] cores`) and the public key. The table is code-owned: the registry's team reviews and merges it. A re-run reuses the open pull
-request.
+`[[maintainer]]` table to the registry's `maintainers.toml`: your login (the token's) and the public key. The table is code-owned: the
+registry's team reviews and merges it. A re-run reuses the open pull request. You register once per account, not per core: no core id is
+registered. Your first signed entry takes an id that is free (no entry yet, and not in the registry's `core-ids.toml`, which names the
+person of an id); from then on the entry's `maintainer` field holds it. Once registered, you may also append lines `<id> = "<your login>"`
+at the end of `core-ids.toml` yourself (a pull request that the registry merges by itself) to hold an id before its first release.
 
 ## Every build of `main` is checked first
 
@@ -40,7 +42,7 @@ With `[registry] publish = true`, the push of a tag `v<x.y.z>` runs, after the f
 `ci/release.py`), the job `registry` of `pipeline.yml`. It does not hold the publish code: it calls the registry's one reusable workflow,
 `trx64-mc/registry/.github/workflows/publish-entry.yml`, pinned to a commit. The code lives in the registry; a fork changes nothing but
 its secrets and `trx64.toml`. The job `registry_config` reads `[registry]` (publish, maintainer, and with `state = "maintained"` every
-core of `[fork] cores` as maintained) and hands it to the call.
+core of `[fork] cores` as maintained, and `listed`, which it hands on as `<id>=<value>` for every core of `[fork] cores`, empty for `stable`) and hands it to the call.
 
 The registry's workflow reads the published release, downloads every `.cor`, checks it against GitHub's digest and `SHA256SUMS`, writes
 `cores/<id>.toml` from the `.cor`'s manifest (id, name, version, IDCODE; the part from the IDCODE; URL, size and SHA-256 from the asset),
@@ -60,7 +62,7 @@ compare size and SHA-256 and run `cor_pack.py check` on it.
 - **Way 1, the team merges.** Before you are in `maintainers.toml`, or when an entry is unsigned or does more than the way-2 rules allow,
   the pull request waits for the registry's team.
 - **Way 2, merged by itself.** Once the registration is merged, the registry's workflow merges your pull request when the checks are green,
-  the signature verifies against your key, only your cores change and none is of the kind `host`. A pull request holds at most 10 entries.
+  the signature verifies against your key, every id is yours or free and none is of the kind `host`. A pull request holds at most 10 entries.
 
 `maintainers.toml`, the scripts and the workflows of the registry are always the team's.
 
@@ -80,8 +82,11 @@ workflow") or open the pull request by hand (way 1).
 
 ## The token
 
-`REGISTRY_TOKEN` must be a **classic** personal access token with the scope `public_repo`. A fine-grained token cannot open a pull
+`REGISTRY_TOKEN` must be a **classic** personal access token with the scopes `public_repo` and `workflow`. A fine-grained token cannot open a pull
 request in a repository whose owner you are not a member of (GitHub documents this); only a classic token with `public_repo` can.
+`workflow` lets your fork of the registry follow a change of the registry's workflow files: without it GitHub refuses that sync, and the
+branch of an entry may be refused too (registry #26). With `workflow` the token may also change the workflow files of every public
+repository of your account: keep it in the secret only.
 `tools/register.py` rejects a fine-grained token (it starts with `github_pat_`). The token is of your account: the pull requests
 come from you.
 
@@ -91,7 +96,7 @@ Run `python3 tools/register.py` again. It always makes a new key and asks for a 
 starts the registration workflow (once `trx64.toml` is pushed). From that moment your repository signs with the new key, but the registry
 still holds the old one: the workflow opens a pull request that replaces the key in your table, and until the team merges it, way 2 is off
 and your entries wait for the team (way 1). A renewed token alone needs no merge, but the script makes a new key too; when the workflow
-finds your table with the same cores and key, it opens nothing. A lost or leaked key: run the script, and tell the team if the leak matters
+finds your table with the same key, it opens nothing. A lost or leaked key: run the script, and tell the team if the leak matters
 before the merge. Taking your table out of `maintainers.toml` ends way 2.
 
 ## Settings
@@ -102,6 +107,7 @@ before the merge. Taking your table out of `maintainers.toml` ends way 2.
 | `repository` | `trx64-mc/registry` |
 | `maintainer` | your GitHub login, as the registry's `maintainers.toml` names you. `tools/register.py` sets it. |
 | `state` | `maintained` (every core of `[fork] cores` is passed as maintained) or `experimental`; `orphaned` is the registry's |
+| `listed` | `stable` (default), `test` or `hidden`: whether the board lists the entry of every core of `[fork] cores`; the host's F5 Download shows stable ones, test ones only on request, hidden ones never. |
 
 | Name | Kind | Set by |
 |---|---|---|

@@ -37,7 +37,8 @@ tools/build_local.sh mycore
    `build/mycore/stage` and runs Vivado there. Output: `build/mycore/out/` (`mycore.bit`, `timing.rpt`, `utilization.rpt`,
    `route_status.rpt`, `vivado.log`, `wns.txt`). Negative WNS stops the build.
 2. `ci/bits.py stage` puts the bitstream under its key: `build/mycore/entry/mycore-<key>/`.
-3. `tools/pack_core.sh mycore` links the app from the pinned SDK and packs `build/mycore/mycore.cor`. `cor_pack.py check` checks it.
+3. `tools/pack_core.sh mycore` links the app from the pinned SDK and packs `build/mycore/mycore.cor`, with the files of `core.toml`
+   `install_dir` or `install_stage` when it names one ([layout.md](layout.md#coretoml)). `cor_pack.py check` checks it.
 
 The last lines are the WNS, the `.cor`'s path, its size and its SHA-256.
 

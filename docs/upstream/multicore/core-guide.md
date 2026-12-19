@@ -97,8 +97,8 @@ experimental core turns the run red (T100 D9.6). A failed bench owned by an expe
 |---|---|
 | `cores/<id>/mono/core.toml` | `cores/example/core.toml` (`id`, `name`, `short`, `version`, `experimental`, `blocks`, `features`, `defs`, `rtl`, `icon`, `layer2_extra`) |
 | `cores/<id>/layer2_<id>.v` | `cores/example/layer2_example.v` |
-| `cores/<id>/rtl/`, `trx/` | `cores/example/rtl/`: `example_regs.v`, `example_pixw.v`, `example_dots.v`, `example_video.v`, `example_clk_load.v`, `FROM` |
-| `cores/<id>/app/` | `cores/example/app/`: `sdk.toml`, `gateware.toml`, `desc.toml`, `lib/example.cc`, `lib/bmp.cc`, `ue2emu.toml` |
+| `cores/<id>/rtl/`, `trx/` | `cores/example/rtl/`: `example_regs.v`, `example_pixw.v`, `example_dots.v`, `example_video.v`, `example_clk_load.v`, `example_jrd.v`, `FROM` |
+| `cores/<id>/app/` | `cores/example/app/`: `sdk.toml`, `gateware.toml`, `desc.toml`, `lib/example.cc`, `lib/bmp.cc`, `tests/test_example.cc`, `ue2emu.toml` |
 | `cores/<id>/logo/icon.rgb565` | `cores/example/logo/icon.rgb565`, made by `make_icon.py` |
 | `cores/<id>/sim/` | `cores/example/sim/l2/`: `l2.sh`, `tb_l2.cpp`, `unisim.v` |
 | `cores/<id>/mono/host/` with `FROM` | `blocks/host/` with `FROM` |

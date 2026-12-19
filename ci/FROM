@@ -1,6 +1,6 @@
 # FROM (T279.1 P-4, P-8): where the files of this folder come from. Written by tools/sync_from_multicore.py; not edited by hand.
 repository = "Jondalar/TRX64U-MultiCore"
-commit = "5e6bd9df942d65bb4469c6f247a559fd4bc00e64"
+commit = "2fa7d7f08322ed428bc1f88fb678381a4316213a"
 what = "the code normaliser of the cache keys and the emulator test of a core lane"
 edits = ["ue2emu.sh: ue2emu_no_local_doc", "ue2emu.sh: ue2emu_no_local"]
 files = [

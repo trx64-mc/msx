@@ -4,7 +4,8 @@
 #
 #   tree        trx64.toml (tools/trx64cfg.py check), path ownership (tools/check_ownership.py: upstream red for a changed fork path; a fork
 #               lists the upstream paths it changed since the merge-base with upstream's main, and the overrides whose upstream file moved;
-#               tests/tools/test_check_ownership.py), no @NAME@ left in the seeds, the workflow
+#               tests/tools/test_check_ownership.py, tests/tools/test_trx64cfg.py; the build and install keys of core.toml: tests/tools/test_build_keys.py,
+#               tests/tools/test_install_keys.py), no @NAME@ left in the seeds, the workflow
 #               rules (ci/check_workflows.py), every FROM names files that exist, tools/new_core.py makes a core that owns its copies of the
 #               example's RTL and bench (tests/tools/test_new_core.py), the local build scripts with fake vivado and docker
 #               (tests/tools/test_build_scripts.sh), the SDK that deliver.json names (tests/tools/test_sdk_built.py), the deliver folders ci/release.py finds (tests/tools/test_release_dirs.py), the registration at the registry (tests/tools/test_registry_register.py), the PLLE2_BASE model of the example's unisim.v where verilator and iverilog are installed
@@ -52,6 +53,9 @@ case "$group" in
     [ "$own_rc" = 0 ] || bad "path ownership"
     ownership_warn "$own"
     python3 -I tests/tools/test_check_ownership.py || bad "tests/tools/test_check_ownership.py"
+    python3 -I tests/tools/test_trx64cfg.py || bad "tests/tools/test_trx64cfg.py"
+    python3 -I tests/tools/test_build_keys.py || bad "tests/tools/test_build_keys.py"
+    python3 -I tests/tools/test_install_keys.py || bad "tests/tools/test_install_keys.py"
     step "the seeds carry no placeholder"
     for s in README.md BUILD.md CONTRIBUTING.md PROVENANCE.md LICENSING.md; do
       [ -f "$s" ] || { bad "no $s (tools/new_core.py writes it)"; continue; }

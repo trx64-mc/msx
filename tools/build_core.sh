@@ -7,10 +7,13 @@
 # Run it where `vivado` (2024.1) is on the PATH: inside your vivado-env image (tools/build_local.sh does that for you, as do the local and
 # ephemeral runners). The stage is build/<id>/stage, MultiCore's tree shape (tools/sync_manifest.toml [stage]):
 #   blocks/<b>/...                        -> stage/<stage path of b>/...      for every block of core.toml `blocks`
-#   cores/<id>/ (without app/ and override/) -> stage/cores/<id>/
+#   cores/<id>/ (without app/, sim/, override/) -> stage/cores/<id>/
 #   cores/<id>/override/<b>/<path>       -> stage/<stage path of b>/<path>    the override wins (D6); each one is printed
 # Vivado runs in stage/host with cores/<id>/build.tcl, else tools/build_core.tcl. Output in <out> (default build/<id>/out): <id>.bit,
 # timing.rpt, utilization.rpt, route_status.rpt, vivado.log, wns.txt. Exit 1 when there is no bitstream or the setup slack is negative.
+# core.toml may also set vhdl2008 (true: every .vhd of rtl is read with -vhdl2008), include_dirs (synth_design -include_dirs) and data_files (copied into
+# Vivado's working directory: this script copies them into stage/host/ after the overrides and stops when a file of that name is there);
+# build_core.tcl reads vhdl2008 and include_dirs from TRX_VHDL2008, TRX_INCLUDE_DIRS.
 # --stage-only builds the stage and stops (no Vivado; what lint and the tests use).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -69,6 +72,10 @@ if [ -d "$ROOT/cores/$id/override" ]; then
     n=$((n + 1))
   done < <(cd "$ROOT/cores/$id/override" && find . -type f | sort)
 fi
+for f in $(cfg data_files); do
+  [ ! -e "$st/host/$(basename "$f")" ] || { echo "build_core: data file $f would replace the existing host/$(basename "$f")" >&2; exit 1; }
+  cp "$ROOT/cores/$id/$f" "$st/host/"
+done
 echo "build_core: stage $st (blocks: $blocks; $n overrides)"
 [ "$stage_only" = 0 ] || exit 0
 
@@ -81,6 +88,7 @@ export HOME="${HOME_VIVADO:-${TMPDIR:-/tmp}/vivado-home}"; mkdir -p "$HOME"
 rc=0
 mkdir -p "$st/host/$bd"   # Vivado opens -log before build_core.tcl makes the directory
 (cd "$st/host" && env TRX_CORE="$id" TRX_BUILD="$bd" TRX_STOP="$stop" TRX_RTL="$(cfg rtl)" TRX_FEATURES="$(cfg features)" TRX_DEFS="$(cfg defs)" \
+   TRX_VHDL2008="$(cfg vhdl2008)" TRX_INCLUDE_DIRS="$(cfg include_dirs)" \
    TRX_CACHE="${TRX_CACHE:-$ROOT/.cache}" vivado -mode batch -nojournal -log "$bd/vivado.log" -source "$tcl") || rc=$?
 b="$st/host/$bd"
 mkdir -p "$out"
