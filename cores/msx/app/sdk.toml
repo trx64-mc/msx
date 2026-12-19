@@ -20,12 +20,16 @@ ops = 200
 states = 160
 report_bytes = 16384
 
-# The core's own code: the core hooks (export corehooks), the operation msx.save (the shown picture as a BMP file in the core's folder on
-# the USB stick or the SD card) and the state msx.frames (the frame counter). The base calls msx_register at start.
+# The core's own code: the core hooks (export corehooks: init, release, start; release loads the machine, lib/msxapp.cc), the operations msx.save (the shown
+# picture as a BMP file in the core's folder), msx.set_system and msx.pick (a row of the F5 list of machines, menu.toml), the states msx.frames,
+# msx.machine, msx.machines and msx.status. The loader (msxload.cc) and the pack writer (msxpack.cc with its table machines.inc) are linked into it. It
+# needs the keyboard library: the machine's layout and character table go there when a machine is loaded. The base calls msx_register at start.
 [[library]]
 name = "msx"
-sources = ["msx.cc", "bmp.cc", "msxload.cc"]
-headers = ["bmp.h", "msxload.h"]
+sources = ["msx.cc", "bmp.cc", "msxload.cc", "msxpack.cc", "msxapp.cc"]
+headers = ["bmp.h", "msxload.h", "msxpack.h", "msxapp.h", "msxkbd.h", "machines.inc"]
+needs = ["msxkbd"]
+menu = "menu.toml"
 register = "msx_register"
 exports = [{ name = "corehooks", major = 1 }]
 heap_keep = 0

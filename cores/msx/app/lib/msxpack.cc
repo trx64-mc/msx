@@ -458,7 +458,28 @@ bool machine_info(uint32_t i, MachineInfo *out)
     out->video = m.video;
     out->keyboard = m.kbd;
     out->builtin = m.builtin != 0;
+    out->bitstream = m.gen == 1 ? 1 : 2;
     return true;
+}
+
+bool machine_chars(uint32_t i, const uint8_t **chars, uint32_t *n)
+{
+    if (i >= k_machine_count) return false;
+    for (const uint8_t *o = k_ops + k_machines[i].ops;;) {
+        switch (o[0]) {
+        case OP_END: return false;
+        case OP_RAW: o += 2u + o[1]; break;
+        case OP_ROM: o += 4; break;
+        case OP_LIST: o += 3u + 2u * o[2]; break;
+        case OP_DEVROM: o += 11; break;
+        case OP_KBD:
+            if (o[2] == 0xFF) return false;
+            *chars = k_kbd_chars + k_kbd_chars_off[o[2]];
+            *n = k_kbd_chars_off[o[2] + 1] - k_kbd_chars_off[o[2]];
+            return *n != 0;
+        default: return false;
+        }
+    }
 }
 
 int writer_machine(Writer *w, uint32_t index, const Io *io, Missing *miss, uint32_t miss_cap, uint32_t *miss_n)

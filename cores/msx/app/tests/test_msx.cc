@@ -10,6 +10,7 @@
 //       app never writes C64_VIDEOFORMAT (io->video_format)
 //   L4  start applies the stored "Video system" through the settings (the operation msx.set_system with the value in force)
 //   L5  a base of another major is refused
+// (The machine, the F5 list and the load are tests/test_machine_app.cc.)
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -109,8 +110,11 @@ int main()
         save = save || strcmp(rec.ops[i].name, "msx.save") == 0;
         sys = sys || (strcmp(rec.ops[i].name, "msx.set_system") == 0 && rec.ops[i].nargs == 1);
     }
-    CHECK(rec.nops == 2 && save && sys);
-    CHECK(rec.nstates == 1 && strcmp(rec.states[0].name, "msx.frames") == 0);
+    bool pick = false;
+    for (int i = 0; i < rec.nops; i++) pick = pick || (strcmp(rec.ops[i].name, "msx.pick") == 0 && rec.ops[i].nargs == 2);
+    CHECK(rec.nops == 3 && save && sys && pick);
+    CHECK(rec.nstates == 4 && strcmp(rec.states[0].name, "msx.frames") == 0 && strcmp(rec.states[1].name, "msx.machine") == 0 &&
+          strcmp(rec.states[2].name, "msx.machines") == 0 && strcmp(rec.states[3].name, "msx.status") == 0);
     CHECK(rec.nexport_list == 1 && strcmp(rec.export_list[0].name, "corehooks") == 0 && rec.export_list[0].major == 1);
     const CoreHooks *h = (const CoreHooks *)rec.export_list[0].table;
     CHECK(h && h->size == rec.export_list[0].size && h->size == offsetof(CoreHooks, menu_closed));
@@ -125,7 +129,8 @@ int main()
     const uint32_t ctrl = off(DRV_machine_ctrl_ADDR), vmode = off(DRV_machine_vmode_ADDR);
     regs[ctrl] = 0x02;
     CHECK(h->init(msg, sizeof msg) == 0 && regs[ctrl] == 0x03);
-    CHECK(h->release(msg, sizeof msg) == 0 && regs[ctrl] == 0x02);
+    // no file service in this fake base: the machine cannot be loaded, so it is not released and says why (the release of a loaded machine is test_machine_app.cc)
+    CHECK(h->release(msg, sizeof msg) != 0 && regs[ctrl] == 0x03 && strstr(msg, "No file service") != nullptr);
 
     // L3
     CHECK(set_system(1) == OPE_OK && board_sys == 1 && regs[vmode] == 1);
