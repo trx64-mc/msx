@@ -22,7 +22,8 @@ list (rtl/own/*, rtl/patched/*, vendor files) is copied. The table VARIANTS belo
                4. closure: the files the instantiations and package references of the layer2 and of msx_top reach are the list. A module that is
                   used and defined in no entry is taken from the master's files; an entry nothing reaches is dropped (sim/lint.sh asserts the
                   same of the master: every file of the list is elaborated). Every addition and every drop is printed.
-Nothing is generated that the variant does not compile: no measure/, no sim/, no vendored-tree test, no app/tools, no app/tests.
+Nothing is generated that the variant does not compile or pack: no measure/, no sim/, no vendored-tree test, no app/tools, no app/tests.
+install/ is copied as it is: core.toml install_stage (record 8 of the .cor) may name only a script of the core's own folder (tools/trx64cfg.py).
 """
 import argparse
 import fnmatch
@@ -53,7 +54,7 @@ VARIANTS = {
         "pin": ["rtl/own/msx_tcface.sv"],  # added whether or not anything reaches it, and never pruned (WP-R4b, N4 TC, N5): MSX2/2+ only
         "app_copy": ["app/lib/*", "app/*.toml", "app/data/NOTICE", "app/data/*-NOTICE", "app/data/*-LICENSE",
                      "app/data/msx_mister/LICENSE", "logo/icon.rgb565"],
-        "root_copy": ["*.xdc", "build.tcl", "rtl/gen/*"],
+        "root_copy": ["*.xdc", "build.tcl", "rtl/gen/*", "install/*.py"],   # install/: core.toml install_stage names a script of the core's own folder
     },
 }
 

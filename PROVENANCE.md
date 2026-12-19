@@ -57,8 +57,8 @@ No ROM other than the C-BIOS set, no disk image and no firmware image is in this
 
 What a `.cor` carries of the data above (record 8, the files the core installs into its folder on the stick when they are missing): `roms/` with the C-BIOS ROMs
 its bitstream's machines name (`msx`: 6, `msx2`: 13; `mkmachines.py --cbios`), `vampier.db`, and beside them `NOTICE`, `ESE-NOTICE` and `CBIOS-LICENSE` (the
-C-BIOS licence text travels with every copy of the ROMs, its clause 2). Staged by `cores/msx/app/tools/make_files.py`, packed by `tools/pack_core.sh` (core.toml
-`install_stage`; a fork change of upstream's script). The ROMs of the owner's machines never enter the tree or a `.cor` (decisions Q3, Q6): the app finds them in
+C-BIOS licence text travels with every copy of the ROMs, its clause 2). Staged by `cores/msx/install/make_files.py` (`cores/msx2/install/` holds a generated
+copy), packed by `tools/pack_core.sh` through core.toml `install_stage` (core-example's install key since v0.1.6). The ROMs of the owner's machines never enter the tree or a `.cor` (decisions Q3, Q6): the app finds them in
 the core's `roms/` folder on the stick.
 
 The ESE terms against GPL-3.0 section 10 and 12 (decided 2026-12-18): the core is distributed as upstream (MiSTer) distributes the same combination, free and non-commercial, the conflict stated openly in `NOTICE` and `LICENSING.md`. No author is contacted; a part is removed if its author objects (D4).

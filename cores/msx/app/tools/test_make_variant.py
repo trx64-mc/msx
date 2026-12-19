@@ -11,6 +11,8 @@
   T6  failures: no stub for dev_tms, no TC face, an unmapped stub of MSX1, an app TOML that changed shape, an empty `features` in the table (build_core.tcl
       would build the default jtag); a table without `features` takes the master's
   T7  --rtl and --defs print what --write puts into core.toml
+  T8  record 8 (core.toml install_stage, core-example v0.1.6): msx2 names its own install/make_files.py, a byte-equal copy of the master's; both copies,
+      run from this tree, stage their bitstream's set (msx 10 files with 6 C-BIOS ROMs, msx2 17 with 13), each from cores/msx/app/
 """
 import os
 import re
@@ -136,9 +138,26 @@ try:
     check("T2 no `../cores/msx/` anywhere outside vendor/", not left, left)
     allf = mv.tree_files(o)
     listed = set(rtl2)
-    extra = [f for f in allf if f not in listed and not f.startswith(("app/", "logo/")) and f not in ("core.toml", "layer2_msx2.v", "build.tcl", "msx.xdc") and not f.startswith("rtl/gen/")]
+    extra = [f for f in allf if f not in listed and not f.startswith(("app/", "logo/", "install/")) and f not in ("core.toml", "layer2_msx2.v", "build.tcl", "msx.xdc") and not f.startswith("rtl/gen/")]
     check("T2 nothing in the folder that is not listed, generated or the app's (%d files)" % len(allf), not extra, extra)
     check("T2 no sim/, measure/, app/tools, app/tests", not any(f.startswith(("sim/", "measure/", "app/tools/", "app/tests/")) for f in allf))
+
+    # ---- T8 (on T2's tree: T5 and T6 change it)
+    st = core.get("install_stage")
+    check("T8 master: install_stage = install/make_files.py, a script of its own folder", st == "install/make_files.py" and os.path.isfile(os.path.join(CORE, st)), st)
+    check("T8 msx2: core.toml names the same relative script, install/ holds a byte-equal copy and nothing else",
+          c2.get("install_stage") == st and [f for f in allf if f.startswith("install/")] == [st]
+          and mv.read(os.path.join(o, st)) == mv.read(os.path.join(CORE, st)), (c2.get("install_stage"), [f for f in allf if f.startswith("install/")]))
+    repo = os.path.dirname(os.path.dirname(CORE))
+    for cid, n_files, n_roms in (("msx", 10, 6), ("msx2", 17, 13)):
+        script = os.path.join(repo, "cores", cid, st)
+        out_dir = os.path.join(tmp, "files-" + cid)
+        r = subprocess.run([sys.executable, "-I", script, cid, out_dir], capture_output=True, text=True) if os.path.isfile(script) else None
+        got = mv.tree_files(out_dir) if r is not None and r.returncode == 0 else []
+        roms = [f for f in got if f.startswith("roms/") and f.endswith(".rom")]
+        check("T8 cores/%s/%s stages %d files, %d of them C-BIOS ROMs, vampier.db and the three notices" % (cid, st, n_files, n_roms),
+              len(got) == n_files and len(roms) == n_roms and {"vampier.db", "NOTICE", "ESE-NOTICE", "CBIOS-LICENSE"} <= set(got),
+              (r.stderr if r is not None else "%s missing" % script, got))
 
     # ---- T3
     root3, dst3 = make_root(tmp, "t3")
@@ -242,6 +261,7 @@ try:
     check("T7 --defs", code == 0 and out.split() == ["MSX_V_OPLL1", "NO_NET"], out + err)
     code, out, err = run(root, "--table")
     check("T7 --table is JSON naming msx2 with VARIANT 2", code == 0 and '"variant": 2' in out)
+
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 print("%s" % ("all green" if not fails else "%d FAILED" % fails))

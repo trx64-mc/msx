@@ -30,8 +30,11 @@ approvers = [682272]
 release = ""
 
 [registry]
-# T239.4.5: the release workflow writes the core's registry entry and opens the pull request. Off until the registry repository exists.
+# T239.4.5: the release workflow writes the core's registry entry and opens the pull request. Off until tools/register.py sets publish = true.
 publish = false
-repository = "Jondalar/TRX64U-MC-CoreRegistry"
+repository = "trx64-mc/registry"
 maintainer = ""
 state = "experimental"
+# T239.4.6: whether the board's F5 Download lists the entry (hidden | test | stable). test while the core is in work, stable at its first real
+# release (Alex, 2026-12-18; docs/specs/msx.md section 5, item 7).
+listed = "test"

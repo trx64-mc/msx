@@ -160,7 +160,8 @@ rtl          = [
 ]
 icon         = "logo/icon.rgb565"
 # record 8 of the .cor: the files the core installs into its folder on the stick (the C-BIOS ROMs its bitstream's machines name, vampier.db, NOTICE,
-# ESE-NOTICE, CBIOS-LICENSE: app/tools/make_files.py). tools/pack_core.sh runs `python3 -I <install_stage> <id> build/<id>/files` (a path from the
-# repository's root, so cores/msx2 names the same script) and packs that folder with cor_pack.py --files. A fork change of upstream's pack_core.sh: the
-# C-BIOS ROMs may exist only in their vendored place (app/tests/test_vendor.cc S1.4), so no committed folder (MultiCore's install_dir) can hold them.
-install_stage = "cores/msx/app/tools/make_files.py"
+# ESE-NOTICE, CBIOS-LICENSE: install/make_files.py). core-example's install key (v0.1.6): tools/pack_core.sh runs `python3 -I cores/<id>/<install_stage>
+# <id> build/<id>/files` from the repository's root and packs that folder with cor_pack.py --files; ci/keys.py leaves the script out of the bitstream
+# key. A script, not a committed folder (install_dir): the C-BIOS ROMs may exist only in their vendored place (app/tests/test_vendor.cc S1.4).
+# make_variant.py copies install/ into cores/msx2 (a core names only a script of its own folder); both copies read cores/msx/app/.
+install_stage = "install/make_files.py"

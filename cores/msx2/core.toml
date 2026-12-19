@@ -12,7 +12,7 @@ blocks       = ["host", "common", "gideon", "icepi", "tools"]
 features     = "none"
 defs         = "MSX_V_OPLL1 NO_NET"
 icon         = "logo/icon.rgb565"
-install_stage = "cores/msx/app/tools/make_files.py"
+install_stage = "install/make_files.py"
 rtl          = [
   "rtl/msx_regs.v",
   "rtl/msx_clk.v",

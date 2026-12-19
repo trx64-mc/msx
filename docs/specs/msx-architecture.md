@@ -480,9 +480,11 @@ The app with table and pack writer; **record 8** (installed into the core folder
 ROMs into `roms/`, `vampier.db`, `NOTICE`, `ESE-NOTICE`, `CBIOS-LICENSE`. The base writes such a file only when it is missing
 (`cor_pack.py:53`), so a changed C-BIOS or DB ships with `--files-old` (WP9b). C-BIOS machines are listed first and need no user file (Q3).
 Under B each core's record 8 holds the C-BIOS ROMs its own machines name (MSX1: `cbios_main_msx1*`, `cbios_logo_msx1`, and the shared
-ones they use; MSX2/2+: the `msx2`/`msx2+` set), plus the DB and the notices. How it is packed: `tools/pack_core.sh` runs core.toml
-`install_stage` (`app/tools/make_files.py <id> build/<id>/files`) and gives the folder to `cor_pack.py --files` (a fork change of upstream's
-script: the ROMs may exist only in their vendored place, `test_vendor.cc` S1.4, so no committed folder can hold them; turn 5).
+ones they use; MSX2/2+: the `msx2`/`msx2+` set), plus the DB and the notices. How it is packed: core-example's install key (v0.1.6,
+merged turn 6): `tools/pack_core.sh` runs core.toml `install_stage = "install/make_files.py"` from the repository's root as
+`python3 -I cores/<id>/install/make_files.py <id> build/<id>/files` and gives the folder to `cor_pack.py --files`; `ci/keys.py` leaves the script
+out of the bitstream key. A script, not a committed folder (`install_dir`): the ROMs may exist only in their vendored place (`test_vendor.cc`
+S1.4). `cores/msx2/install/` holds the generator's byte-equal copy (a core names only a script of its own folder); both read `cores/msx/app/`.
 
 ### 4.4 ROM lookup
 
@@ -1316,8 +1318,8 @@ builder builds MSX1 once more; `msx2`'s key moves only for the files it holds.
 
 **The generator** (`cores/msx/app/tools/make_variant.py`, `python3 -I`, outside the key; WP-V):
 - Input: the variant table in the generator: id `msx2`, name "MSX2", `short` `MSX2`, `defs`, the `rtl` list. Record 8 is not in it:
-  `core.toml` `install_stage` is copied, and `make_files.py msx2` stages the MSX2/2+ set (4.3).
-- Output: `cores/msx2/` with exactly what the variant compiles (each file its `rtl` list names, `rtl/gen/*.mem`, the XDC, `build.tcl`),
+  `core.toml` `install_stage` and `install/make_files.py` are copied, and `make_files.py msx2` stages the MSX2/2+ set (4.3).
+- Output: `cores/msx2/` with exactly what the variant compiles and packs (each file its `rtl` list names, `rtl/gen/*.mem`, the XDC, `build.tcl`, `install/`),
   `layer2_msx2.v` (module renamed, the ID literal "MSX2" and VARIANT 2: WP-V), `core.toml`, the app (sources and tools its build needs; `desc.toml` and `sdk.toml` with the new
   identity, `gateware.toml` with the same ID, `ue2emu.toml`), `logo/`. No `measure/` (`build.tcl` runs the `full` OOC, the variant loop
   and the host-switch passes only where `measure/variants.tcl` exists, so measurements stay in `msx`'s build), no `sim/`, no vendored-tree
