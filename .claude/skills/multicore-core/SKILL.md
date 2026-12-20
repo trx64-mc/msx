@@ -65,7 +65,7 @@ outside `upstream/`. A fork that edits an upstream path gets a conflict at the n
 
 - `ci/dispatch.py` makes the plan from `trx64.toml` and `cores/*/core.toml`; `ci/lane.sh <id> <step>` runs a step; `ci/lint.sh tree|core:<id>`.
 - The bitstream key (`ci/keys.py <id>`): the normalised content (comments and documentation out) of the core's blocks, the core without
-  `app/`, `sim/`, `logo/`, `core.toml`, the install folder or script, the build scripts, plus the part, the image and `core.toml`'s build values. Same content = same
+  `app/`, `sim/`, `logo/`, `core.toml`, the install folder or script, the build scripts, plus the part, the image and `core.toml`'s build values (a build key added after v0.1.6 only when the core sets it). Same content = same
   key in every fork; `ci/bits.py` fetches `<prefix>bit-<id>-<key>` from the fork's releases, then upstream's.
 - `[vivado] host`: `none` (default: a missing key is red, the message says `tools/build_local.sh <id> --publish`), `local`
   (`runners/local/install.sh`, one label, no default labels, a hook that refuses all but push/dispatch of `pipeline.yml`), `ephemeral`

@@ -21,7 +21,8 @@ Before the merge, `python3 tools/check_ownership.py` lists the upstream paths yo
 lists every override whose upstream file moved (scenario S8).
 
 What can move your bitstream key: a change of a block your core reads, of the build scripts, or of `[vivado] image`. The first run after
-the merge then needs Vivado (or a published entry: [build-local.md](build-local.md)). A merge that touches none of them needs none.
+the merge then needs Vivado (or a published entry: [build-local.md](build-local.md)). A merge that touches none of them needs none. A
+`core.toml` build key that upstream adds after v0.1.6 enters your key only when your core sets it (`ci/keys.py` `CORE_KEYS_ALWAYS`).
 
 New keys in `trx64.toml`: upstream never edits your `trx64.toml`. A new key has a default in `tools/trx64cfg.py`; the release notes name
 it. Add it to your file when you want another value.
@@ -60,13 +61,18 @@ changed. What the example does now, for a core that wants the same (each is in [
   (`app/tests/test_example.cc`, run by `ci/lint.sh core:<id>`).
 A core made with this `new_core.py` gets core.toml `template` (lint warns while the core is the example unchanged) and its own `app/tests/`.
 
+**v0.1.6: every core's bitstream key moves once.** The build keys `vhdl2008`, `include_dirs` and `data_files` (MultiCore T329,
+[layout.md](layout.md#coretoml)) changed `tools/build_core.sh` and `tools/build_core.tcl` and added the three keys to the build values
+of the key. So the first run after the merge of v0.1.6 builds each core with Vivado, also a core that sets none of them: its design is
+the same as before. A fork that waits for its next gateware change before it takes v0.1.6 builds once instead of twice.
+
 **`[registry] listed` (MultiCore T239.4.6).** `tools/trx64cfg.py` knows the key `listed`: `stable` (default), `test` or `hidden`, whether the
 board lists the entry of every core of `[fork] cores` (hidden: never; test: on request). Upstream does not edit your `trx64.toml`. A fork may
 add `listed = "test"` or `listed = "hidden"` to its own `[registry]`; without the key its cores are stable.
 
 **`core.toml` `install_dir`, `install_stage` (record 8).** `tools/pack_core.sh` packs the files a core writes into its folder on the stick
-when its `core.toml` names one of the two keys ([layout.md](layout.md#coretoml)). A core without them packs the same `.cor` as before and
-keeps its bitstream key. A fork that changed its copy of `tools/pack_core.sh` for `--files` takes upstream's file in the merge
+when its `core.toml` names one of the two keys ([layout.md](layout.md#coretoml)). A core without them packs the same `.cor` as before;
+the two keys move no bitstream key. A fork that changed its copy of `tools/pack_core.sh` for `--files` takes upstream's file in the merge
 (`git checkout --theirs tools/pack_core.sh`) and names the key in its `core.toml`; the script or folder lies in `cores/<id>/`, outside `app/`.
 
 ## The SDK pin (D7)

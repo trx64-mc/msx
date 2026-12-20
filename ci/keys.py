@@ -13,7 +13,8 @@ out) of every tracked file its gateware reads, as the git index of a commit hold
 The files: blocks/<b> for each block of core.toml `blocks`; cores/<id> without app/, sim/, logo/, core.toml and the install paths (core.toml
 install_dir, install_stage: record 8 of the .cor, packaging, not gateware; tools/trx64cfg.py keeps every gateware input out of them; overrides
 are in); the build scripts tools/build_core.sh and tools/build_core.tcl. The text beside them: the part, trx64.toml vivado.image, core.toml's blocks, features,
-defs, rtl, layer2_extra, vhdl2008, include_dirs and data_files (a new version or name moves no key), and the stage path of each of the core's blocks (tools/sync_manifest.toml
+defs, rtl, layer2_extra, vhdl2008, include_dirs and data_files (a new version or name moves no key; a build key added later enters
+only when the core sets it), and the stage path of each of the core's blocks (tools/sync_manifest.toml
 [stage]; the rest of that file is the sync's and moves no key). The same content gives the same key in every
 fork, so upstream's published entry of the example serves a fork that has not changed it. Needs the pinned code-hash libraries
 (CODE_HASH_LIBS; the build image has them): without them there is no key.
@@ -34,7 +35,10 @@ import trx64cfg  # noqa: E402
 DATA = ROOT   # the tree that is hashed (--data DIR); the code is always this tree's
 PART = "xc7a50tfgg484-1"
 BUILD_FILES = ["tools/build_core.sh", "tools/build_core.tcl"]
-CORE_KEYS = ["blocks", "features", "defs", "rtl", "layer2_extra", "vhdl2008", "include_dirs", "data_files"]
+# The core.toml values in every key, set or not (v0.1.6). A build key added later goes into CORE_KEYS only: it enters the build values when a
+# core sets it, so a new key moves no key of a core that does not use it.
+CORE_KEYS_ALWAYS = ["blocks", "features", "defs", "rtl", "layer2_extra", "vhdl2008", "include_dirs", "data_files"]
+CORE_KEYS = CORE_KEYS_ALWAYS + []
 
 
 def specs(cid, core):
@@ -79,8 +83,9 @@ def stage_of(blocks, commit):
 
 
 def build_values(core, stage):
-    """The core.toml text that goes into the key: CORE_KEYS (an unset key is ""), and the stage path of each block."""
-    build = {k: core.get(k, "") for k in CORE_KEYS}
+    """The core.toml text that goes into the key: CORE_KEYS_ALWAYS (an unset key is ""), each later key of CORE_KEYS that the core sets, and
+    the stage path of each block."""
+    build = {k: core.get(k, "") for k in CORE_KEYS if k in CORE_KEYS_ALWAYS or k in core}
     build["stage"] = stage
     return build
 

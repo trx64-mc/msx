@@ -9,6 +9,7 @@
   B3  a wrong value stops with a message naming core.toml and the key: wrong type, .., absolute path, missing path, a file for a directory,
       a directory for a file, a path under sim/
   B4  the keys are in CORE_KEYS and move the key's build values one by one; a core that names none has "" for each
+  B5  a build key added to CORE_KEYS later moves no build values of a core that does not set it, and moves them when it does
 """
 import os
 import sys
@@ -104,6 +105,13 @@ def main():
         moved = keys.build_values(dict(base, **{k: val}), {})
         others = [o for o in ref if o != k and moved[o] != ref[o]]
         check(moved[k] != ref[k] and not others, "B4 %s moves the build values, and only its own" % k)
+    saved = keys.CORE_KEYS
+    keys.CORE_KEYS = saved + ["t_later"]
+    try:
+        check(keys.build_values(base, {}) == ref, "B5 a later build key that the core does not set moves no build values")
+        check(keys.build_values(dict(base, t_later="x"), {}) != ref, "B5 a later build key that the core sets moves the build values")
+    finally:
+        keys.CORE_KEYS = saved
     if FAILS:
         sys.exit("%d check(s) failed" % len(FAILS))
 
