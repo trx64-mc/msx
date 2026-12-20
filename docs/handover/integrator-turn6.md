@@ -92,3 +92,11 @@ keys, so the setup is sound):
 `cores/msx/install/make_files.py` (moved from `app/tools/`), `cores/msx/core.toml`, `cores/msx/app/tools/make_variant.py`, `test_make_variant.py`,
 `make_notice.py`, `cores/msx/app/data/NOTICE`; `cores/msx2/` (generated: `core.toml`, `app/data/NOTICE`, `install/make_files.py`); `trx64.toml`;
 `PROVENANCE.md`; `docs/specs/msx.md` (item 7, progress), `docs/specs/msx-architecture.md` (4.3, 9.4); this file.
+
+## 8. core-example v0.1.7 taken (2026-12-20, integrator #10)
+
+- Merge `0a8128e` of tag `v0.1.7` (ea7a810, PR #24): `ci/keys.py`, `tests/tools/test_build_keys.py`, `docs/upstream/updates.md`, `.claude/skills/multicore-core/SKILL.md`. No conflict; nothing of the fork touched.
+- Keys with the new `ci/keys.py` (same pinned code-hash libs): **msx `42e46768edda0011`, msx2 `ced5c3d6e7445113`** — unchanged from section 4; no entry moves.
+- `check_ownership.py` against upstream's current main (ea7a810): 0 upstream paths changed, 0 overrides. (Against a stale `upstream` ref it lists 4 paths: the files this merge brought; fetch main first.)
+- Checks (`nice -n 20`, one at a time): every `tests/tools` test, `test_build_scripts.sh`, `cores/msx/sim/lint.sh` (green), `make_variant.py msx2 --check` (167 files), `test_make_variant.py`: all green. No model build, bench or Vivado.
+- `m1` stays unpushed until the next gateware change.
