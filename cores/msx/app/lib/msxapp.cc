@@ -257,17 +257,33 @@ void make_nv_cfg(App *a)
     }
 }
 
-// msxload's hook: after STATUS b3 fell, before INVAL, the reset hold still set
+// msxload's hook: after STATUS b3 fell, before INVAL, the reset hold still set. A save file that is there and did not load is kept from being written over (nv_keep, media review G2):
+// the machine's RAM then holds the loader's fill, and the game's first write into it would otherwise replace the person's save at the next autosave.
 void after_reset(void *c)
 {
     App *a = (App *)c;
     a->nvmsg[0] = 0;
+    a->nv_keep = 0;
     if (a->env.nv && a->env.fs) {
         make_nv_cfg(a);
         const char *paths[3] = { a->nvpath[0], a->nvpath[1], a->nvpath[2] };
-        if (msxnv::load(*a->env.nv, *a->env.fs, a->nv, paths, a->nvmsg, (int)sizeof a->nvmsg) != 0 && !a->nvmsg[0]) {
-            Sb b(a->nvmsg, sizeof a->nvmsg);
-            b.add("the saves did not load");
+        char why[120];
+        why[0] = 0;
+        unsigned un = 0;
+        const int rc = msxnv::load(*a->env.nv, *a->env.fs, a->nv, paths, why, (int)sizeof why, &un);
+        a->nv_keep = un & 7u;
+        Sb b(a->nvmsg, sizeof a->nvmsg);
+        bool any = false;
+        for (int o = 0; o < 3; o++) {
+            if (!((a->nv_keep >> o) & 1)) continue;
+            if (any) b.add(", ");
+            b.add(base_name(a->nvpath[o]));
+            any = true;
+        }
+        if (any) b.add(" not loaded, not overwritten (Save battery RAM now replaces it)");
+        if (rc != 0) {
+            if (any) b.add(": ");
+            b.add(why[0] ? why : "the saves did not load");
         }
     }
     if (a->ubus.after_reset) a->ubus.after_reset(a->ubus.ctx);
@@ -281,8 +297,7 @@ void load_error_text(App *a, const char *lab, int err, char *out, uint32_t cap)
     s.add(": ");
     const char *we = msxpack::writer_error(&a->mw);
     if (err == msxload::ERR_NO_CRC_FOUND || err == msxload::ERR_NO_CRC_DB) {
-        int c = 0;
-        if (!(eff_typ(a->slot[0]) == msxload::CART_TYP_ROM && a->slot[0].cfg == msxload::CFG_AUTO)) c = 1;
+        const int c = a->loader.r.cart_id ? 1 : 0;            // the cartridge the walk was at when the search failed (msxload.cc search_crc)
         s.add(base_name(a->slot[c].path));
         s.add(": the mapper is not known. Cartridge ");
         s.num((uint32_t)c + 1);
@@ -501,9 +516,9 @@ int prepare(App *a, uint32_t index, const msxload::Mem &mem, msxload::Sources *s
 bool set_slot_type(App *a, int s, uint8_t typ)
 {
     if (s < 0 || s > 1 || !typ_allowed(s, typ)) return false;
+    if (a->slot[s].typ == typ) return true;         // the base applies "Slot 1" / "Slot 2" at every Reset: the type it has already leaves the mapper chosen and the row as they are (media review B1)
     a->slot[s].typ = typ;
-    a->slot[s].cfg = msxload::CFG_AUTO;
-    a->slot[s].how = msxload::HOW_NONE;
+    a->slot[s].how = msxload::HOW_NONE;             // cfg belongs to the file in path, which is kept: set_cart resets it with another file
     return true;
 }
 
@@ -591,6 +606,7 @@ int slot_spec(const App *a, int s, char *buf, int n)
     const Slot &sl = a->slot[s];
     if (eff_typ(sl) != msxload::CART_TYP_ROM) return 0;
     const char *mn = sl.cfg == msxload::CFG_AUTO ? nullptr : cfg_name(sl.cfg);
+    if ((mn ? strlen(mn) + 1 : 0) + strlen(sl.path) + 1 > (size_t)n) { buf[0] = 0; return -1; }    // a cut path would be stored and fail at the next start
     if (mn) { b.add(mn); b.ch(' '); }
     b.add(sl.path);
     return (int)b.n;
@@ -651,15 +667,18 @@ bool needs_load(App *a, uint32_t index)
 void force_reload(App *a) { a->force = true; }
 
 // ---- the saves
-int nv_save(App *a, unsigned which, char *msg, int msglen)
+int nv_save(App *a, unsigned which, char *msg, int msglen, bool user, unsigned *written)
 {
     if (msg && msglen > 0) msg[0] = 0;
+    if (written) *written = 0;
     if (!a->nv_valid || !a->env.nv || !a->env.fs) return 0;
     const char *paths[3] = { a->nvpath[0], a->nvpath[1], a->nvpath[2] };
     which = (which | a->nv_failed) & 7u;
+    if (!user) which &= ~a->nv_keep;
     int rc = 0;
     for (int o = 0; o < 3; o++) {
         if (!((which >> o) & 1)) continue;
+        if (!a->nv.present(o) || !paths[o][0]) continue;        // nothing of this owner to write (msxnv leaves it out too)
         char m[160];
         m[0] = 0;
         // one owner at a time: msxnv clears an owner's DIRTY bit before it reads the data, so a failure has to be remembered here
@@ -669,6 +688,8 @@ int nv_save(App *a, unsigned which, char *msg, int msglen)
             rc = -1;
         } else {
             a->nv_failed &= ~(1u << o);
+            a->nv_keep &= ~(1u << o);
+            if (written) *written |= 1u << o;
         }
     }
     return rc;
@@ -676,7 +697,7 @@ int nv_save(App *a, unsigned which, char *msg, int msglen)
 
 bool nv_pending(App *a)
 {
-    return a->nv_valid && ((a->env.nv && msxnv::dirty(*a->env.nv) != 0) || a->nv_failed != 0);
+    return a->nv_valid && ((((a->env.nv ? msxnv::dirty(*a->env.nv) : 0u) | a->nv_failed) & ~a->nv_keep & 7u) != 0);
 }
 
 // ---- the drives
@@ -705,6 +726,7 @@ void status_note(App *a, const char *text)
     Sb b(a->status + n, STATUS_BYTES - n);  // the tail only: Sb starts its buffer empty
     b.add("; ");
     b.add(text);
+    a->warn = true;
 }
 
 // ---- the load in steps
@@ -714,18 +736,21 @@ int load_begin(App *a, uint32_t index, const msxload::Bus &bus, const msxload::M
     a->loading = false;
     a->fp.valid = false;                    // a load that does not end well leaves nothing to trust
     a->force = true;
-    // what leaves is saved first: the reload wipes the RAMs (the paths and the config are those of the last good load)
+    a->warn = false;
+    a->nvlost[0] = 0;
+    // what leaves is saved first: the reload wipes the RAMs (the paths and the config are those of the last good load). Every door to a load writes them first and stops once when that
+    // fails (msx.cc nv_flush); what still fails here is lost with the reload, and load_end says so in the status
     if (nv_pending(a)) {
-        char sm[160];
+        char sm[140];
         if (nv_save(a, a->env.nv ? msxnv::dirty(*a->env.nv) : 0u, sm, sizeof sm) != 0) {
-            Sb b(t, sizeof t);
+            Sb b(a->nvlost, sizeof a->nvlost);
             b.add("Battery RAM not saved: ");
             b.add(sm);
-            set_status(a, t);
         }
     }
     a->nv_valid = false;
     a->nv_failed = 0;
+    a->nv_keep = 0;
     if (prepare(a, index, mem, &a->lsrc, msg, msglen)) return 1;
     label(index, lab, sizeof lab);
     memset(&a->lrq, 0, sizeof a->lrq);
@@ -850,9 +875,11 @@ int load_end(App *a, char *msg, int msglen)
             s.add(" (not used: ");
             s.add(fdc_gone ? "the machine has its own drive" : "this machine has no such slot");
             s.ch(')');
+            a->warn = true;
         }
     }
-    if (a->nvmsg[0]) { s.add("; saves: "); s.add(a->nvmsg); }
+    if (a->nvmsg[0]) { s.add("; saves: "); s.add(a->nvmsg); a->warn = true; }
+    if (a->nvlost[0]) { s.add("; "); s.add(a->nvlost); a->warn = true; }
     set_status(a, t);
     return 0;
 }

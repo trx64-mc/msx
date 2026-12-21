@@ -8,9 +8,12 @@
 //   N4 a short, a truncated and a damaged file load as far as the oracle loads them; no file: nothing loaded, nothing created
 //   N5 a write that fails midway leaves NAME as it was and no NAME.tmp; a failing rename; a window that does not answer is an error, not a hang
 //   N6 the names (D5)
+//   N7 (media review G2, nits 1 and 3) a file that is there and does not load (it does not open, its header does not match, the window fails) is named in `unloaded`;
+//      NAME.tmp loads where NAME is gone; a device-RAM write lost to sram_init (LOST) is said and names the machine's owner
 #include <stdio.h>
 #include <string.h>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 #include "msxnv.h"
@@ -25,7 +28,7 @@ struct Model {
     uint8_t rtc[64] = {}, matsu[2048] = {}, s1985[16] = {}, fa[64] = {}, flmap[32] = {};
     uint8_t dirty = 0, lost = 0, sel = 0, din = 0, dout = 0, we = 0;
     unsigned addr = 0;
-    bool open = false, dead = false;
+    bool open = false, dead = false, init_high = false;   // init_high: sram_init is up, a device-RAM write is lost (msx_devram.sv LOST)
     int ready_cnt = 0, busy_cnt = 0;
     uint32_t clock = 0;
     int queue_busy = 0;
@@ -74,6 +77,7 @@ struct Model {
                 break;
         }
         if (!p || addr >= lim) { dout = 0xFF; return; }
+        if (w && init_high && sel <= 2) { lost = 1; return; }
         if (w) { p[addr] = din; if (sel <= 2) dirty |= 1; } else dout = p[addr];
     }
     bool same_as(const Model &o) const {
@@ -100,8 +104,16 @@ struct FS {
     bool fail_rename = false;
     unsigned creates = 0;
     std::vector<std::string> log;
+    std::set<std::string> no_open;  // there, but open() fails
 };
-static void *f_open(void *c, const char *p, bool) { FS *fs = (FS *)c; auto it = fs->f.find(p); return it == fs->f.end() ? nullptr : &*it; }
+static void *f_open(void *c, const char *p, bool)
+{
+    FS *fs = (FS *)c;
+    if (fs->no_open.count(p)) return nullptr;
+    auto it = fs->f.find(p);
+    return it == fs->f.end() ? nullptr : &*it;
+}
+static bool f_exists(void *c, const char *p) { return ((FS *)c)->f.count(p) != 0; }
 typedef std::pair<const std::string, std::vector<uint8_t>> Node;
 static bool f_read(void *, void *h, uint64_t off, void *p, uint32_t n)
 {
@@ -136,7 +148,7 @@ static bool f_rename(void *c, const char *a, const char *b)
     fs->f.erase(a);
     return true;
 }
-static msxnv::Files files_of(FS &fs) { return {&fs, f_open, f_read, f_write, f_size, f_sync, f_close, f_create, f_remove, f_rename}; }
+static msxnv::Files files_of(FS &fs) { return {&fs, f_open, f_read, f_write, f_size, f_sync, f_close, f_create, f_remove, f_rename, f_exists}; }
 
 static void r_wr(void *c, unsigned o, uint8_t v) { ((Model *)c)->wr(o, v); }
 static uint8_t r_rd(void *c, unsigned o) { return ((Model *)c)->rd(o); }
@@ -402,6 +414,72 @@ static void test_failures()
     CHECK(msxnv::load(R2, F2, c.cfg, PATHS, msg, sizeof msg) == -1 && msg[0] != 0);
 }
 
+static void test_unloaded()
+{
+    printf("-- files that are there and did not load, NAME.tmp, LOST\n");
+    char msg[160];
+    Case c = {"", cfg_zero(), {}};
+    c.cfg.sram_addr[1] = 0x100000; c.cfg.sram_bytes[1] = 8192;
+    c.cfg.sram_addr[0] = 0x110000; c.cfg.sram_bytes[0] = 1024; c.cfg.rtc = true;
+    Model src;
+    fill(src, 5);
+    src.dirty = 7;
+    FS fs;
+    const msxnv::Files F = files_of(fs);
+    CHECK(msxnv::save(regs_of(src), F, c.cfg, PATHS, 3, msg, sizeof msg) == 0);
+    unsigned un = 99;
+    {   // all there and good: none named
+        Model a;
+        fill(a, 6);
+        CHECK(msxnv::load(regs_of(a), F, c.cfg, PATHS, msg, sizeof msg, &un) == 0 && un == 0);
+    }
+    {   // the cartridge's file is there and does not open: owner 1 is named, owner 0 loads
+        fs.no_open.insert(PATHS[1]);
+        Model b;
+        fill(b, 6);
+        CHECK(msxnv::load(regs_of(b), F, c.cfg, PATHS, msg, sizeof msg, &un) == 0 && un == 2);
+        CHECK(!memcmp(&b.mem[0x110000], &src.mem[0x110000], 1024) && memcmp(&b.mem[0x100000], &src.mem[0x100000], 8192) != 0);
+        msxnv::Files F0 = F;                // without `exists` the same file counts as absent
+        F0.exists = nullptr;
+        Model d;
+        fill(d, 6);
+        CHECK(msxnv::load(regs_of(d), F0, c.cfg, PATHS, msg, sizeof msg, &un) == 0 && un == 0);
+        fs.no_open.clear();
+    }
+    {   // the machine's header does not match: owner 0 is named
+        const std::vector<uint8_t> keep = fs.f[PATHS[0]];
+        fs.f[PATHS[0]][3] ^= 0x55;
+        Model d;
+        fill(d, 6);
+        CHECK(msxnv::load(regs_of(d), F, c.cfg, PATHS, msg, sizeof msg, &un) == 0 && un == 1);
+        fs.f[PATHS[0]] = keep;
+    }
+    {   // a window that does not answer: every owner with a file is named
+        Model dead;
+        dead.dead = true;
+        CHECK(msxnv::load(regs_of(dead), F, c.cfg, PATHS, msg, sizeof msg, &un) == -1 && un == 3);
+    }
+    {   // NAME is gone, NAME.tmp holds the image (a replace removed NAME and did not rename): NAME.tmp loads, and the next save puts NAME back
+        const std::string tmp = std::string(PATHS[1]) + ".tmp";
+        fs.f[tmp] = fs.f[PATHS[1]];
+        fs.f.erase(PATHS[1]);
+        Model e;
+        fill(e, 6);
+        CHECK(msxnv::load(regs_of(e), F, c.cfg, PATHS, msg, sizeof msg, &un) == 0 && un == 0);
+        CHECK(!memcmp(&e.mem[0x100000], &src.mem[0x100000], 8192));
+        e.dirty = 2;
+        CHECK(msxnv::save(regs_of(e), F, c.cfg, PATHS, 2, msg, sizeof msg) == 0 && fs.f.count(PATHS[1]) == 1 && fs.f.count(tmp) == 0);
+    }
+    {   // LOST: a device-RAM write while sram_init is up is said, the machine's owner is named, the bit is cleared
+        Model g;
+        fill(g, 6);
+        g.init_high = true;
+        msg[0] = 0;
+        CHECK(msxnv::load(regs_of(g), F, c.cfg, PATHS, msg, sizeof msg, &un) == -1 && (un & 1) && strstr(msg, "lost") != nullptr && g.lost == 0);
+        printf("     LOST: %s\n", msg);
+    }
+}
+
 static void test_names()
 {
     printf("-- names\n");
@@ -444,6 +522,7 @@ int main()
     for (const Case &c : cases()) run_case(c);
     test_loads_partial();
     test_failures();
+    test_unloaded();
     test_names();
     printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
     return fails ? 1 : 0;

@@ -22,7 +22,8 @@ reset_ms = 20
 hooks = "msx"             # the code of the core is the library msx (lib/msx.cc): it exports the core hooks
 caps = []                     # board capabilities of the base (iec, drive_a ...): the core asks for none; its media are the [mount] slots and the [sector_media] units below, served by the library msx
 service_op = "msxkbd.poll"    # the C64 keyboard (lib/msxkbd.cc): read and typed into the matrix every 5 ms while the machine runs. It does not run the base's media.poll: the library's poll msx.poll
-                              # (lib/msx.cc, declared in its record, every 5 ms, also while the menu freezes the machine) does: the disk mailbox, the USB keyboard's key events, the idle sync
+                              # (lib/msx.cc, declared in its record, every 5 ms, also while the menu freezes the machine) does: the disk mailbox, the USB keyboard's key events, the idle sync;
+                              # with the menu open only while the disk has a sector to write or a request waits (the key events are the menu's then)
 service_period_ms = 5
 
 # 576 x 576 at scale 1, centred on 1920 x 1080: x0 = (1920 - 576 * width_factor(4, 3, 1) = 576) / 2 = 672, y0 = (1080 - 576) / 2 = 252. x0/y0 beyond that centre are
@@ -69,7 +70,9 @@ when = "live"
 apply = "msx.set_system"
 
 # ---- the cartridge slots: what sits in them (a ROM file, or a firmware cartridge of the base type). Applied at a reset: msxapp::needs_load decides whether the machine is loaded again
-# (lib/msxapp.cc). The values are in the order of the cart_typ_t table of lib/msx.cc (slot_typ), upstream's lists of msx_config.sv without the types that are out of this core
+# (lib/msxapp.cc). The base applies them at every reset, changed or not: only a value other than the last one changes the slot, and the value follows a cartridge inserted or ejected
+# (lib/msx.cc g_slot_set, slot_setting_follow). The values are in the order of the cart_typ_t table of lib/msx.cc (slot_typ), upstream's lists of msx_config.sv without the types that
+# are out of this core
 [[core_setting]]
 key = "Slot 1"
 group = "cartridges"
@@ -84,7 +87,8 @@ values = ["Cartridge file", "SCC", "SCC+", "FM-PAC", "MegaSCC+ 2MB", "MegaRAM AS
 when = "reset"
 apply = "msx.slot_type_2"
 
-# the battery RAMs are written when dirty at the menu's opening (and at Reset, eject, Return to host, power-off whatever this says)
+# the battery RAMs are written when dirty at the menu's opening (and at Reset, eject, Return to host, power-off whatever this says; a write that fails stops that action once with
+# the reason, and the same action again goes on without it)
 [[core_setting]]
 key = "Autosave battery RAM"
 group = "cartridges"
@@ -141,7 +145,7 @@ op = "msx.cart_eject"
 bind = [ { arg = "slot", int = 1 } ]
 closes_menu = true
 
-# the save images of the battery RAMs of the cartridges and the machine (writes the three owners now, dirty or not)
+# the save images of the battery RAMs of the cartridges and the machine (writes the three owners now, dirty or not, also over a save file that did not load)
 [[task]]
 label = "Save battery RAM now"
 op = "msx.nv_save"

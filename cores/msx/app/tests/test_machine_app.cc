@@ -12,7 +12,8 @@
 //   M7  msx.pick refuses the other core's machine with the sentence and stores nothing
 //   M8  cartridges (media plan 3.2 M4): a generated ROM with its CRC in a test database (database hit), the override, the guess, a firmware ROM that is missing refused naming file and
 //       SHA1, more than 8 MiB refused, the spec round trip, D3 (same: no load; machine / cartridge / type / mapper changed: load; force), the saves (paths, order inside the load, a failed
-//       save retried), a slot the machine does not have, stepped = one-shot
+//       save retried), a slot the machine does not have, stepped = one-shot. Media review: the slot's own type again changes nothing (B1), a spec that does not fit is refused (nit 5),
+//       the unknown mapper of slot 2 is named for slot 2 (nit 6), a save that is there and did not load is written over only by the task (G2)
 //   M9  the drives of the loaded machine (msxapp::drives = msx_config.fdd[1:0]): known after every good load of the 252 and not 0 exactly when the machine has a controller, never drive B
 //       alone; C-BIOS has none and says "set Slot 1 to FDC", Slot 1 = FDC gives it drive A, a one-drive machine lacks drive B; nothing is known before a load or after a failed one
 #include <stdint.h>
@@ -498,6 +499,7 @@ int main()
         struct NvFs {
             std::map<std::string, std::vector<uint8_t>> f;
             bool fail = false;
+            std::set<std::string> no_open;      // there, but open() fails
         };
         typedef std::pair<const std::string, std::vector<uint8_t>> Node;
         static NvModel *nm;
@@ -505,7 +507,7 @@ int main()
         static msxnv::Files files;
         static msxnv::Regs nregs;
         files = msxnv::Files{ nullptr,
-            [](void *, const char *p, bool) -> void * { auto it = nfs->f.find(p); return it == nfs->f.end() ? nullptr : &*it; },
+            [](void *, const char *p, bool) -> void * { if (nfs->no_open.count(p)) return nullptr; auto it = nfs->f.find(p); return it == nfs->f.end() ? nullptr : &*it; },
             [](void *, void *h, uint64_t o, void *p, uint32_t n) -> bool { Node *nd = (Node *)h; if (o + n > nd->second.size()) return false; memcpy(p, &nd->second[o], n); return true; },
             [](void *, void *h, uint64_t o, const void *p, uint32_t n) -> bool { if (nfs->fail) return false; Node *nd = (Node *)h; if (nd->second.size() < o + n) nd->second.resize(o + n); memcpy(&nd->second[o], p, n); return true; },
             [](void *, void *h) -> uint64_t { return ((Node *)h)->second.size(); },
@@ -513,7 +515,8 @@ int main()
             [](void *, void *) {},
             [](void *, const char *p) -> bool { if (nfs->fail) return false; nfs->f[p].clear(); return true; },
             [](void *, const char *p) -> bool { return nfs->f.erase(p) != 0; },
-            [](void *, const char *a, const char *b) -> bool { if (!nfs->f.count(a) || nfs->f.count(b)) return false; nfs->f[b] = nfs->f[a]; nfs->f.erase(a); return true; } };
+            [](void *, const char *a, const char *b) -> bool { if (!nfs->f.count(a) || nfs->f.count(b)) return false; nfs->f[b] = nfs->f[a]; nfs->f.erase(a); return true; },
+            [](void *, const char *p) -> bool { return nfs->f.count(p) != 0; } };
         nregs = msxnv::Regs{ nullptr,
             [](void *, unsigned o, uint8_t v) { nm->wr(o, v); },
             [](void *, unsigned o) -> uint8_t { return nm->rd(o); },
@@ -565,8 +568,15 @@ int main()
         SHOW(!msxapp::set_slot_type(&app, 0, 8) && !msxapp::set_slot_type(&app, 1, 5) && msxapp::set_slot_type(&app, 1, 8));
         SHOW(msxapp::set_slot_type(&app, 1, CART_TYP_EMPTY));
         SHOW(msxapp::set_mapper(&app, 0, other_id) && !msxapp::set_mapper(&app, 0, 3) && !msxapp::set_mapper(&app, 1, other_id));
+        // media review B1: the type the slot has already changes nothing (the base applies "Slot 1" at every Reset); another type keeps the file's mapper for its return
+        SHOW(msxapp::set_slot_type(&app, 0, CART_TYP_ROM) && app.slot[0].cfg == other_id);
+        SHOW(msxapp::set_slot_type(&app, 0, 0) && app.slot[0].cfg == other_id && msxapp::set_slot_type(&app, 0, CART_TYP_ROM) && app.slot[0].cfg == other_id);
         char spec[300];
         SHOW(msxapp::slot_spec(&app, 0, spec, sizeof spec) > 0 && strstr(spec, cfg_name_of(cfgs, ncfg, other_id)) == spec && strstr(spec, " /u/game.rom"));
+        {
+            char small[8];
+            SHOW(msxapp::slot_spec(&app, 0, small, sizeof small) == -1);   // review nit 5: a spec that does not fit is refused (core_hooks.h), never cut
+        }
         {
             const std::string keep = spec;
             SHOW(msxapp::set_cart(&app, 0, "", msg, sizeof msg) && msxapp::slot_spec(&app, 0, spec, sizeof spec) == 0);
@@ -590,6 +600,7 @@ int main()
         int rc = msxapp::load(&app, def, bus_of(&r), mem, msg, sizeof msg);
         printf("     %s\n", app.status);
         SHOW(rc == 0 && app.slot[0].how == HOW_DB && app.result.cart_cfg[0] == sram_id);
+        SHOW(msxapp::set_slot_type(&app, 0, CART_TYP_ROM) && app.slot[0].how == HOW_DB);   // B1: the row keeps "(..., database)"
         char lab[120];
         msxapp::slot_label(&app, 0, lab, sizeof lab);
         SHOW(strstr(lab, "game.rom (") && strstr(lab, "database"));
@@ -632,6 +643,13 @@ int main()
             printf("     blank: %s\n", rc ? msg : app.status);
             SHOW(rc == 0 || strstr(msg, "Cartridge 1 -> Choose mapper") != nullptr);
             SHOW(rc != 0 ? (msxapp::needs_load(&app, def) && (r.ctrl & CTRL_LOAD_HOLD) == 0) : true);
+            // review nit 6: the same ROM in slot 2 beside a known one in slot 1: the text names slot 2
+            SHOW(msxapp::set_cart(&app, 0, "/u/game.rom", msg, sizeof msg) && msxapp::set_cart(&app, 1, "/u/blank.rom", msg, sizeof msg));
+            r = Rec();
+            rc = msxapp::load(&app, def, bus_of(&r), mem, msg, sizeof msg);
+            printf("     blank in slot 2: %s\n", rc ? msg : app.status);
+            SHOW(rc == 0 || strstr(msg, "Cartridge 2 -> Choose mapper") != nullptr);
+            SHOW(msxapp::set_cart(&app, 1, "", msg, sizeof msg));
         }
 
         // D1: FM-PAC without its ROM is refused naming the file and its SHA1; with it, the slot loads
@@ -699,6 +717,31 @@ int main()
             printf("     both slots: %d %s\n", rc, rc ? msg : app.status);
             if (rc == 0 && (app.result.cart_slots & 2)) SHOW(!strcmp(app.nvpath[1], "saves/game.sav") && !strcmp(app.nvpath[2], "saves/game-B.sav"));
             SHOW(msxapp::set_cart(&app, 1, "", msg, sizeof msg));
+            // media review G2: a save that is there and does not load is never written over by the autosave, media_flush or a reload, only by the task
+            SHOW(msxapp::set_cart(&app, 0, "/u/game.rom", msg, sizeof msg));
+            r = Rec();
+            SHOW(msxapp::load(&app, def, bus_of(&r), mem, msg, sizeof msg) == 0);
+            for (uint32_t i = 0; i < 2048; i++) model.mem[sa + i] = (uint8_t)(i * 5 + 3);
+            model.dirty |= 2;
+            SHOW(msxapp::nv_save(&app, msxnv::dirty(nregs), msg, sizeof msg) == 0);
+            const std::vector<uint8_t> good = nvfs.f["saves/game.sav"];
+            nvfs.no_open.insert("saves/game.sav");
+            msxapp::force_reload(&app);
+            r = Rec();
+            SHOW(msxapp::load(&app, def, bus_of(&r), mem, msg, sizeof msg) == 0);
+            printf("     a save that did not load: %s\n", app.status);
+            SHOW(strstr(app.status, "game.sav not loaded") != nullptr && app.nv_keep == 2 && app.warn);
+            model.dirty |= 2;                                       // the game writes its SRAM, which did not come from the file
+            SHOW(!msxapp::nv_pending(&app));
+            SHOW(msxapp::nv_save(&app, msxnv::dirty(nregs), msg, sizeof msg) == 0 && nvfs.f["saves/game.sav"] == good);
+            msxapp::force_reload(&app);
+            r = Rec();
+            SHOW(msxapp::load(&app, def, bus_of(&r), mem, msg, sizeof msg) == 0 && nvfs.f["saves/game.sav"] == good && app.nv_keep == 2);
+            for (uint32_t i = 0; i < 2048; i++) model.mem[sa + i] = 0xEE;       // what the person played since
+            unsigned written = 0;
+            SHOW(msxapp::nv_save(&app, 7, msg, sizeof msg, true, &written) == 0 && (written & 2) && app.nv_keep == 0 && nvfs.f["saves/game.sav"] != good);
+            nvfs.no_open.clear();
+            SHOW(msxapp::set_cart(&app, 0, "", msg, sizeof msg));
         }
 
         // a machine with one cartridge slot: the cartridge in slot B is said not to be used

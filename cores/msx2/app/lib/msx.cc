@@ -6,10 +6,10 @@
 // The code of the MSX core (the library `msx` of app/sdk.toml, the hooks desc.toml names). It owns every call of the SDK; the files below it (msxapp, msxload, msxnv, msxdisk) see
 // only the function tables built here.
 //   hooks     init / release hold and let the machine go (CTRL b0); release loads the machine and both cartridge slots when msxapp::needs_load says so, else it is a warm reset;
-//             cold_start forces the next load; media_flush / media_pending write the disk queue and the dirty save images; freeze_start asks the poll for the autosave;
-//             slot_spec / slot_mount / slot_eject are the [mount] slots "Cartridge 1" / "Cartridge 2" (store only: the next reset loads them)
-//   poll      msx.poll (5 ms, also while the menu freezes the machine): runs the base's media.poll (the disk mailbox, the USB keyboard's key events), follows the disks' read-only
-//             bit, writes the save images dirty at the menu's opening ("Autosave battery RAM")
+//             cold_start forces the next load; media_flush / media_pending write the disk queue and the dirty save images (a failure stops the first action, a repeat goes on: nv_flush);
+//             freeze_start asks the poll for the autosave; slot_spec / slot_mount / slot_eject are the [mount] slots "Cartridge 1" / "Cartridge 2" (store only: the next reset loads them)
+//   poll      msx.poll (5 ms, also while the menu freezes the machine): runs the base's media.poll (the disk mailbox, the USB keyboard's key events; with the menu open only while the
+//             disk has a sector to write or a request waits), follows the disks' read-only bit, writes the save images dirty at the menu's opening ("Autosave battery RAM")
 //   machine   msx.pick (F5 list), msx.save (picture as BMP), msx.set_system, msx.frames
 //   cartridge msx.cart_insert (a job), msx.cart_eject, msx.cart_mapper_1 / _2 and msx.cart_mapper (the mapper list), msx.slot_type_1 / _2 (settings "Slot 1" / "Slot 2")
 //   disk      msx.disk_mount, msx.disk_eject, msx.disk_wp_a / _b (settings "Write protect A" / "B"), msx.disk_create; a disk in a drive the loaded machine does not have is mounted and the
@@ -274,7 +274,14 @@ bool nvf_rename(void *, const char *from, const char *to)
     char a[240], b[240];
     return abs_path(from, a, sizeof a) && abs_path(to, b, sizeof b) && g_api->fs->rename(a, b);
 }
-const msxnv::Files g_nvfiles = { nullptr, nvf_open, nvf_read, nvf_write, nvf_size, nvf_sync, nvf_close, nvf_create, nvf_remove, nvf_rename };
+bool nvf_exists(void *, const char *path)
+{
+    char p[240];
+    uint64_t sz = 0;
+    bool dir = false;
+    return abs_path(path, p, sizeof p) && g_api->fs->stat(p, &sz, &dir) && !dir;
+}
+const msxnv::Files g_nvfiles = { nullptr, nvf_open, nvf_read, nvf_write, nvf_size, nvf_sync, nvf_close, nvf_create, nvf_remove, nvf_rename, nvf_exists };
 
 // ---- the disks (msxdisk): the DISK block
 void dk_wr(void *, unsigned off, uint8_t v) { g_api->io->wr(reg(DRV_disk_ADDR) + off, v); }
@@ -302,9 +309,13 @@ bool ensure_app()
     return true;
 }
 
+// machine.sel is read anew and not kept open: msxapp::select rewrites it (fs->save), and a handle of the read cache keeps the old size and FatFs buffer (media review B3)
 uint32_t chosen()
 {
-    if (g_sel == 0xFFFFFFFFu) g_sel = msxapp::selected(&g_app);
+    if (g_sel == 0xFFFFFFFFu) {
+        g_sel = msxapp::selected(&g_app);
+        rom_close();
+    }
     return g_sel;
 }
 
@@ -469,6 +480,25 @@ int load_all(uint32_t ix, char *msg, int msglen)
 
 void drive_status_note();
 
+// After a load: a sentence of the status the person has to see (a cartridge the machine does not use, a save that did not load or was not written, a disk without its drive) waits as a
+// notice: Reset and the insert close the menu, so the answer alone is never read (media review nit 7). The notice holds 199 bytes (ctx.h CoreCtx::notice) and the sentences are at the end of the
+// status: a longer status is given by its tail.
+void load_notice()
+{
+    if (!g_app.warn || !g_api->ctx) return;
+    const char *st = g_app.status;
+    const size_t n = strlen(st), room = 199;
+    if (n <= room) {
+        g_api->ctx->notice(st, false);
+        return;
+    }
+    char t[200];
+    int p = 0;
+    str_add(t, sizeof t, &p, "...");
+    str_add(t, sizeof t, &p, st + n - (room - 3));
+    g_api->ctx->notice(t, false);
+}
+
 // release: when the machine or a cartridge slot differs from the last good load (msxapp::needs_load, D3) the machine and both slots are loaded while it is held; else the hold falls and the
 // machine resets as it is (its RAM, SRAM and RTC stay, as MiSTer's Reset). A load that fails does not release: the reason is the hook's message (the base shows it) and the state msx.status,
 // and the machine stays held until another one is chosen (msx.pick) or the core is reset. After a load the status names a disk in a drive the new machine does not have.
@@ -484,6 +514,7 @@ int hook_release(char *msg, int msglen)
     if (msxapp::needs_load(&g_app, ix)) {
         if (load_all(ix, msg, msglen)) return load_failed(msg, msglen);
         drive_status_note();
+        load_notice();
     }
     return release_machine(ix, msg, msglen);
 }
@@ -525,26 +556,66 @@ uint32_t drain_now(void *) { return g_api->sys->ms(); }
 // The sectors the machine wrote are all in the image file: the buffer of msx_secbuf empty (DISK STATUS b0 = 0)
 bool disk_drain(uint32_t limit_ms) { return msxdisk::drain(g_dkregs, poll_cb, nullptr, drain_now, limit_ms); }
 
+// A write that fails (a save image, the disk's queue) stops the first action that needs it, with the reason and how to go on; the same failure again lets the action go on with a notice,
+// and the write is tried again at every later flush. Nothing keeps the person in the core or blocks Reset, the machine choice or a cartridge (media review G1); nothing is lost unsaid either
+// (Return to host leaves the core, where no notice would be read). The mark ends when the write works or nothing is waiting any more.
+bool g_drain_told, g_nv_told;
+
+bool tell_once(bool *told, char *msg, int msglen, const char *what, const char *why)
+{
+    char t[200];
+    int p = 0;
+    str_add(t, sizeof t, &p, what);
+    if (why && why[0]) {
+        str_add(t, sizeof t, &p, ": ");
+        str_add(t, sizeof t, &p, why);
+    }
+    if (*told) {
+        if (g_api->ctx) g_api->ctx->notice(t, false);
+        if (msg && msglen > 0) msg[0] = 0;
+        return false;                       // goes on
+    }
+    *told = true;
+    p = 0;
+    str_add(msg, msglen, &p, t);
+    str_add(msg, msglen, &p, ". Do it again to go on without it");
+    return true;                            // stops
+}
+
+// 0: the disk's queue is empty (or the person goes on without it after being told), 1 with the text in msg
+int disk_drain_or_tell(char *msg, int msglen)
+{
+    if (disk_drain(3000)) {
+        g_drain_told = false;
+        return 0;
+    }
+    return tell_once(&g_drain_told, msg, msglen, "The disk still has sectors to write", nullptr) ? 1 : 0;
+}
+
 // ---- the save images
 bool g_autosave = true;                     // the setting "Autosave battery RAM" (msx.nv_autosave)
 volatile bool g_freeze;                     // freeze_start has run: the poll saves once
 
-// The images of the owners that are dirty (and the ones msxapp kept from a save that failed). 0, or 1 with the text in msg.
+// The images of the owners that are dirty (and the ones msxapp kept from a save that failed). 0, or 1 with the text in msg (tell_once: a repeat goes on).
 int nv_flush(char *msg, int msglen)
 {
     if (msg && msglen > 0) msg[0] = 0;
-    if (!g_app_ready || !g_api->io || !msxapp::nv_pending(&g_app)) return 0;
-    return msxapp::nv_save(&g_app, msxnv::dirty(g_nvregs), msg, msglen) ? 1 : 0;
+    if (!g_app_ready || !g_api->io || !msxapp::nv_pending(&g_app)) {
+        g_nv_told = false;
+        return 0;
+    }
+    char why[160];
+    if (msxapp::nv_save(&g_app, msxnv::dirty(g_nvregs), why, sizeof why) == 0) {
+        g_nv_told = false;
+        return 0;
+    }
+    return tell_once(&g_nv_told, msg, msglen, "Battery RAM not saved", why) ? 1 : 0;
 }
 
 int hook_media_flush(char *msg, int msglen)
 {
     if (!g_api->io) return 0;
-    if (!disk_drain(3000)) {
-        int p = 0;
-        str_add(msg, msglen, &p, "The disk still has sectors to write");
-        return 1;
-    }
+    if (disk_drain_or_tell(msg, msglen)) return 1;
     return nv_flush(msg, msglen);
 }
 
@@ -556,10 +627,41 @@ void hook_freeze_start() { g_freeze = true; }
 // ---- the cartridge slots
 const char *const slot_names[2] = { "Cart 1", "Cart 2" };
 
+bool g_loading;                             // a cartridge job is between its calls
+struct CartJob {
+    bool active, cancelled;
+    int slot;
+} g_job;
+
+// "Slot 1" / "Slot 2" (when = reset): index of the setting's values -> cart_typ_t (vendor/msx_mister/rtl/package.sv: SCC 0, SCC+ 1, FM-PAC 2, GM2 4, FDC 5, MegaSCC+ 1MB 6, 2MB 7, MegaRAM
+// ASCII-8K 8, ASCII-16K 9)
+const uint8_t slot_typ[2][8] = { { msxload::CART_TYP_ROM, 5, 0, 1, 2, 6, 4, msxload::CART_TYP_EMPTY },
+                                 { msxload::CART_TYP_ROM, 0, 1, 2, 7, 8, 9, msxload::CART_TYP_EMPTY } };
+// The value of "Slot N" that last went into the slot (-1: none yet). The base applies every reset-time setting at every Reset, changed or not (regset_apply(all = false), boot_cold_reset):
+// only a value that differs from this one changes the slot, so a mapper chosen and a ROM inserted over another type outlive the Reset (media review B1).
+int g_slot_set[2] = { -1, -1 };
+
+// The setting follows the slot when a cartridge goes in or out by another door (insert, eject, the mount slots), so that the next start puts back what is there now: a ROM file is "Cartridge
+// file", an emptied firmware cartridge "Empty" ("Cartridge file" with its file gone is empty already and stays). Without the base's settings the slot is right until the next start.
+void slot_setting_follow(int s)
+{
+    const uint8_t typ = g_app.slot[s].typ;
+    int v = -1;
+    for (int k = 0; k < 8 && v < 0; k++) if (slot_typ[s][k] == typ) v = k;
+    if (v < 0) return;
+    const SvcSettings *st = g_api->settings;
+    const int ix = SVC_HAS(st, find) && SVC_HAS(st, value) && SVC_HAS(st, set) ? st->find(s ? "Slot 2" : "Slot 1") : -1;
+    const int cur = ix >= 0 ? st->value(ix) : -1;
+    if (typ == msxload::CART_TYP_EMPTY && cur >= 0 && cur < 8 && slot_typ[s][cur] == msxload::CART_TYP_ROM) v = cur;
+    if (ix >= 0 && cur != v) st->set(ix, v);
+    g_slot_set[s] = v;
+}
+
+// A load in steps that is half in is no medium yet (core_hooks.h slot_spec): the slot answers 0 until the job's last chunk is in
 int hook_slot_spec(int slot, char *buf, int n)
 {
     if (n > 0) buf[0] = 0;
-    if (slot < 0 || slot > 1 || !ensure_app()) return 0;
+    if (slot < 0 || slot > 1 || !ensure_app() || g_job.active) return 0;
     return msxapp::slot_spec(&g_app, slot, buf, n);
 }
 
@@ -567,7 +669,9 @@ int hook_slot_spec(int slot, char *buf, int n)
 int hook_slot_mount(int slot, const char *spec, char *msg, int msglen)
 {
     if (slot < 0 || slot > 1 || !ensure_app()) return 1;
-    return msxapp::slot_parse(&g_app, slot, spec, msg, msglen) < 0 ? 1 : 0;
+    if (msxapp::slot_parse(&g_app, slot, spec, msg, msglen) < 0) return 1;
+    slot_setting_follow(slot);
+    return 0;
 }
 
 int hook_slot_eject(int slot, char *msg, int msglen)
@@ -575,14 +679,9 @@ int hook_slot_eject(int slot, char *msg, int msglen)
     if (slot < 0 || slot > 1 || !ensure_app()) return 1;
     if (nv_flush(msg, msglen)) return 1;
     msxapp::set_cart(&g_app, slot, "", msg, msglen);
+    slot_setting_follow(slot);
     return 0;
 }
-
-bool g_loading;                             // a cartridge job is between its calls
-struct CartJob {
-    bool active, cancelled;
-    int slot;
-} g_job;
 
 int again(OpOut &o, const char *why, int code)
 {
@@ -622,7 +721,7 @@ void job_end(bool ok, OpOut &o)
 }
 
 // msx.cart_insert: the file in the slot, then the machine and both slots load in steps ("Loading <file> nn%", <- cancels). The saves of what leaves are written first; the slot holds the file
-// from the first call (msxapp keeps its spec until the load ends, and a stored spec is only read after the last chunk). A cancel empties the slot and the machine loads without it.
+// from the first call, and slot_spec answers 0 until the last chunk is in (hook_slot_spec). A cancel empties the slot and the machine loads without it.
 int cart_insert_op(CoreCtx *, const OpArgs &a, OpOut &o)
 {
     if (!ensure_app()) return again(o, "No register window or file service", OPE_FAILED);
@@ -632,6 +731,7 @@ int cart_insert_op(CoreCtx *, const OpArgs &a, OpOut &o)
         slot = a.i(1);
         if (nv_flush(o.msg, o.msglen)) return OPE_FAILED;
         if (!msxapp::set_cart(&g_app, slot, a.s(0), o.msg, o.msglen)) return OPE_FAILED;
+        slot_setting_follow(slot);
         g_api->ctx->mount_notify(slot_names[slot]);
         bus_setup();
         g_sel = 0xFFFFFFFFu;
@@ -647,6 +747,7 @@ int cart_insert_op(CoreCtx *, const OpArgs &a, OpOut &o)
         if (g_api->ctx->job_cancelled() && !g_job.cancelled) {
             g_job.cancelled = true;
             msxapp::set_cart(&g_app, g_job.slot, "", o.msg, o.msglen);
+            slot_setting_follow(g_job.slot);
             g_api->ctx->mount_notify(slot_names[g_job.slot]);
             if (msxapp::load_begin(&g_app, chosen(), g_bus, g_mem, o.msg, o.msglen)) {
                 job_end(false, o);
@@ -668,8 +769,11 @@ int cart_insert_op(CoreCtx *, const OpArgs &a, OpOut &o)
             return OPE_FAILED;
         }
         const bool was_cancelled = g_job.cancelled;
+        const int js = g_job.slot;
         job_end(true, o);
+        g_api->ctx->mount_notify(slot_names[js]);      // the spec is whole now (hook_slot_spec answered 0 during the job); the base stores it at its next pass
         drive_status_note();
+        load_notice();
         int p = 0;
         str_add(o.msg, o.msglen, &p, was_cancelled ? "Cancelled: loaded without the cartridge" : g_app.status);
         g_api->ctx->job_progress(100, a.s(0));
@@ -683,6 +787,7 @@ int cart_eject_op(CoreCtx *, const OpArgs &a, OpOut &o)
     const int slot = a.i(0);
     if (nv_flush(o.msg, o.msglen)) return OPE_FAILED;
     if (!msxapp::set_cart(&g_app, slot, "", o.msg, o.msglen)) return OPE_FAILED;
+    slot_setting_follow(slot);
     g_api->ctx->mount_notify(slot_names[slot]);
     return reset_machine(o);
 }
@@ -692,6 +797,7 @@ template <int S> int mapper_ask_op(CoreCtx *, const OpArgs &, OpOut &o)
 {
     if (!ensure_app()) return again(o, "No register window or file service", OPE_FAILED);
     if (!SVC_HAS(g_api->ctx, ask_list)) return again(o, "This base has no list of choices", OPE_UNSUPPORTED);
+    if (g_app.slot[S].typ != msxload::CART_TYP_ROM || !g_app.slot[S].path[0]) return again(o, S ? "Cartridge 2 holds no ROM file" : "Cartridge 1 holds no ROM file", OPE_FAILED);
     g_api->ctx->ask_list("msx.cart_mapper", S, S ? "Mapper of cartridge 2" : "Mapper of cartridge 1", S ? "msx.mapper2" : "msx.mapper1");
     return OPE_OK;
 }
@@ -710,15 +816,18 @@ int mapper_op(CoreCtx *, const OpArgs &a, OpOut &o)
     return reset_machine(o);
 }
 
-// "Slot 1" / "Slot 2" (when = reset): index of the setting's values -> cart_typ_t (vendor/msx_mister/rtl/package.sv: SCC 0, SCC+ 1, FM-PAC 2, GM2 4, FDC 5, MegaSCC+ 1MB 6, 2MB 7, MegaRAM
-// ASCII-8K 8, ASCII-16K 9)
-const uint8_t slot_typ[2][8] = { { msxload::CART_TYP_ROM, 5, 0, 1, 2, 6, 4, msxload::CART_TYP_EMPTY },
-                                 { msxload::CART_TYP_ROM, 0, 1, 2, 7, 8, 9, msxload::CART_TYP_EMPTY } };
+// "Slot 1" / "Slot 2" (table slot_typ above): applied at every start and every Reset; a value equal to the last one changes nothing (g_slot_set). A new type tells the base the slot's
+// spec changed (it is "" for any type but "Cartridge file"), so that the next start does not put back the ROM file over the type chosen here (slot_setting_follow would then turn the
+// setting back to "Cartridge file").
 template <int S> int slot_type_op(CoreCtx *, const OpArgs &a, OpOut &o)
 {
     if (!ensure_app()) return again(o, "No register window or file service", OPE_FAILED);
     const int v = a.i(0);
+    if (v == g_slot_set[S]) return OPE_OK;
+    const uint8_t was = g_app.slot[S].typ;
     if (v < 0 || v > 7 || !msxapp::set_slot_type(&g_app, S, slot_typ[S][v])) return again(o, "This slot does not take that type", OPE_FAILED);
+    g_slot_set[S] = v;
+    if (g_app.slot[S].typ != was) g_api->ctx->mount_notify(slot_names[S]);
     return OPE_OK;
 }
 
@@ -771,7 +880,11 @@ const char *base_name(const char *path)
     return s ? s + 1 : path;
 }
 
-// A .DSK of one of the four sizes in unit u (drive A = 0, B = 1): the read-only bit first (the file is read only, or the drive's setting), then the base's sectors.mount
+// A .DSK of one of the four sizes in unit u (drive A = 0, B = 1): the read-only bit first (the file is read only, or the drive's setting; the old one back when the mount fails), then the base's
+// sectors.mount, then one more mount event. Each write of DISK +0 toggles msx_secbuf's m_gen (cpu_clk), which the faces see through two flops on msx_clk as a disk change (msx_wdface.sv,
+// msx_tcface.sv: gen_q != d_gen sets dskchg). The base writes +0 twice per mount (eject_unit 0, announce 1: sectors.cc), and the menu that mounts has msx_clk stopped (msx_clk.v: halt without
+// hold or dev_win), so the faces would find d_gen as it was and keep the old disk's FAT: the third write (+0 = 1 again, present stays 1) leaves an odd count, which they see as one change once the
+// clock runs, and as one more change when it ran all along (dskchg is a latch). msx_secbuf's engine drops the unit's pages at each event; they were drained before (media review B2).
 int mount_disk(const char *path, int u, char *msg, int msglen)
 {
     uint64_t size = 0;
@@ -786,22 +899,21 @@ int mount_disk(const char *path, int u, char *msg, int msglen)
         msxdisk::refuse_text(size, msg, msglen);
         return 1;
     }
-    if (g_dspec[u][0] && !disk_drain(3000)) {
-        int p = 0;
-        str_add(msg, msglen, &p, "The disk in the drive still has sectors to write; try again");
-        return 1;
-    }
-    const bool ro = file_is_ro(path);
+    if (g_dspec[u][0] && disk_drain_or_tell(msg, msglen)) return 1;
+    const bool ro = file_is_ro(path), was_ro = g_file_ro[u];
     g_file_ro[u] = ro;
     apply_ro(u);
     OpIn in[2] = { in_str("path", path), in_int("unit", u) };
     OpResult r;
     memset(&r, 0, sizeof r);
     if (g_api->ops->call("sectors.mount", in, 2, &r) != OPE_OK) {
+        g_file_ro[u] = was_ro;              // the disk that stays keeps its own bit
+        apply_ro(u);
         int p = 0;
         str_add(msg, msglen, &p, r.msg);
         return 1;
     }
+    g_dkregs.wr(g_dkregs.ctx, (unsigned)u * 8, 1);         // the third mount event (see above)
     if (strlen(path) < sizeof g_dspec[u]) strcpy(g_dspec[u], path);
     int p = 0;
     str_add(msg, msglen, &p, base_name(path));
@@ -874,7 +986,7 @@ int disk_eject_op(CoreCtx *, const OpArgs &a, OpOut &o)
 {
     if (!g_api->io || !g_api->ops) return again(o, "No register window", OPE_FAILED);
     const int u = a.i(0);
-    if (!disk_drain(3000)) return again(o, "The disk still has sectors to write; try again", OPE_FAILED);
+    if (disk_drain_or_tell(o.msg, o.msglen)) return OPE_FAILED;
     OpIn in[1] = { in_int("unit", u) };
     OpResult r;
     memset(&r, 0, sizeof r);
@@ -907,7 +1019,10 @@ int disk_create_op(CoreCtx *, const OpArgs &a, OpOut &o)
     str_add(path, sizeof path, &p, dir);
     str_add(path, sizeof path, &p, "/");
     str_add(path, sizeof path, &p, name);
-    if (!strchr(name, '.')) str_add(path, sizeof path, &p, ".dsk");
+    const size_t nl = strlen(name);
+    const char *tail = nl >= 4 ? name + nl - 4 : "";
+    const bool dsk = tail[0] == '.' && (tail[1] | 0x20) == 'd' && (tail[2] | 0x20) == 's' && (tail[3] | 0x20) == 'k';
+    if (!dsk) str_add(path, sizeof path, &p, ".dsk");          // the browser lists .dsk only: "my.disk" becomes "my.disk.dsk"
     uint64_t sz;
     bool isdir;
     if (g_api->fs->stat(path, &sz, &isdir)) return again(o, "That file exists already", OPE_FAILED);
@@ -948,33 +1063,61 @@ template <int U> const char *disk_state(CoreCtx *)
 }
 
 // ---- saves
+// "Save battery RAM now": every owner that is there, a save that did not load too (msxapp nv_keep: the person chose it); the answer says when there was nothing to write
 int nv_save_op(CoreCtx *, const OpArgs &, OpOut &o)
 {
     if (!ensure_app()) return again(o, "No register window or file service", OPE_FAILED);
-    if (msxapp::nv_save(&g_app, 7, o.msg, o.msglen)) return OPE_FAILED;
+    unsigned written = 0;
+    if (msxapp::nv_save(&g_app, 7, o.msg, o.msglen, true, &written)) return OPE_FAILED;
+    g_nv_told = false;
     int p = 0;
-    str_add(o.msg, o.msglen, &p, "Battery RAM saved");
+    str_add(o.msg, o.msglen, &p, written ? "Battery RAM saved"
+                                 : !g_home[0] ? "Not started from a .cor: no folder for the saves"
+                                 : !g_app.nv_valid ? "Nothing to save yet: no machine is loaded"
+                                 : "Nothing to save: this machine and its cartridges have no battery RAM");
     return OPE_OK;
 }
 int nv_autosave_op(CoreCtx *, const OpArgs &a, OpOut &) { g_autosave = a.i(0) != 0; return OPE_OK; }
 
-// ---- the poll (5 ms, also while the menu freezes the machine): the base's media engine, the read-only follower, the autosave at the menu's opening
+// The autosave at the menu's opening: a failure is a notice (the person did not ask for an action that could stop); it does not count as told (nv_flush) and is retried at the next flush
+void autosave()
+{
+    if (!g_app_ready || !msxapp::nv_pending(&g_app)) return;
+    char why[160];
+    if (msxapp::nv_save(&g_app, msxnv::dirty(g_nvregs), why, sizeof why) == 0) {
+        g_nv_told = false;
+        return;
+    }
+    char t[200];
+    int p = 0;
+    str_add(t, sizeof t, &p, "Battery RAM not saved: ");
+    str_add(t, sizeof t, &p, why);
+    g_api->ctx->notice(t, false);
+}
+
+// ---- the poll (5 ms, also while the menu freezes the machine): the base's media engine, the read-only follower, the autosave at the menu's opening.
+// media.poll is the base's whole engine (engines.cc engines_poll): the sector mailbox, the idle sync, the mouse, and the USB keyboard's key events (rawkeys_pace), which go into the machine.
+// The base runs it from its service poll, which stops while the menu is open (run.cc open_menu: ctx.frozen first); this poll runs on (when_frozen) because msx_secbuf writes its pages back
+// through the mailbox on msx_free, frozen or not. So with the menu open (CTX_FROZEN or CTX_MENU_OPEN) it calls media.poll only while DISK STATUS b0 (a sector still to write) or MBOX b0 (a
+// request waits) is set, and not in the poll that takes freeze_start's mark: the base calls rawkeys_menu(open) right after that hook, without the core lock, and at the close rawkeys_menu(close)
+// runs while ctx.frozen is still set (media review G3). The drain can still turn a key pressed in the menu meanwhile into a key of the machine: the base has no operation for the mailbox alone.
+bool disk_wants_poll() { return msxdisk::dirty(g_dkregs) || (g_dkregs.rd(g_dkregs.ctx, DRV_disk_mbox_ADDR - DRV_disk_ADDR) & 1); }
+
 int poll_op(CoreCtx *, const OpArgs &, OpOut &o)
 {
     if (!g_api->io || !g_api->ops || !g_api->ctx) return OPE_OK;
+    const bool menu = (g_api->ctx->state() & (CTX_FROZEN | CTX_MENU_OPEN)) != 0;
+    const bool fresh = g_freeze;                   // freeze_start ran since the last poll
     bool more = false;
-    for (int i = 0; i < 8; i++) {                  // a disk is read sector after sector: ask again while there was work, a few times
+    for (int i = 0; i < 8 && !(menu && (fresh || !disk_wants_poll())); i++) {   // a disk is read sector after sector: ask again while there was work, a few times
         more = poll_once();
         if (!more) break;
     }
     o.more = more;
     follow_ro();
-    if (g_freeze) {
+    if (fresh) {
         g_freeze = false;
-        if (g_autosave && !g_loading && (g_api->ctx->state() & CTX_FROZEN)) {
-            char m[160];
-            if (nv_flush(m, sizeof m)) g_api->ctx->notice(m, false);
-        }
+        if (g_autosave && !g_loading && (g_api->ctx->state() & CTX_FROZEN)) autosave();
     }
     return OPE_OK;
 }

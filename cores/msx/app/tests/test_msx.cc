@@ -18,6 +18,17 @@
 //       drive takes the disk and says so (the answer, a notice after "and reset", the status of a load that leaves a disk without its drive)
 //   L9  media_flush waits for the disk queue (and says so when it does not drain), media_pending sees it
 //   L10 the cartridges: msx.cart_insert as a job (steps, progress, loaded, slot spec), the mount slots store a spec, eject empties and resets; freeze_start + autosave leave the poll running
+//   The fake machine.cold_reset is the base's boot_cold_reset (boot.cc): the hook media_flush (flush_first), init, every reset-time setting ("Slot 1" / "Slot 2", changed or not:
+//   regset_apply(all = false)), release. The fake sectors.mount writes DISK +0 = 0, the size, +0 = 1 as the base's sec_mount does (sectors.cc eject_unit, announce).
+//   L11 (review B1) a Reset applies "Slot 1" / "Slot 2" again: an unchanged value changes nothing (a chosen mapper loads and stays, a ROM inserted over a firmware type stays),
+//       the setting follows an insert and an eject, a new type tells the base that the slot's spec changed
+//   L12 (review B3) after a Reset without a load, the machine chosen in F5 is the one loaded (machine.sel is read anew)
+//   L13 (review G1) a battery save that fails stops the first action with the reason; a repeat goes on; the save is retried later
+//   L14 (review G3) with the menu open the poll runs the base's media.poll (which also feeds the USB keys to the machine) only while the disk has sectors to write or a request
+//       waits, and not in the poll right after freeze_start
+//   L15 (review nits) "Choose mapper" on a slot without a ROM file, "Save battery RAM now" with nothing to save, a blank disk name with a dot, a mount that fails keeps the
+//       old read-only bit, slot_spec of a slot that is half loaded
+//   L8 also (review B2): a mount gives the disk controller an odd number of mount events, so a change made while the menu stops msx_clk is seen after it
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +41,8 @@
 #include "core_hooks.h"
 #include "drvtab.h"
 #include "msxkbd.h"
+#include "msxload.h"
+#include "msxpack.h"
 
 extern "C" int msx_register(const LibApi *api, LibRecord *out);
 extern "C" void msx_test_set_kbd(const MsxkbdApi *k);
@@ -48,6 +61,8 @@ static uint32_t now_ms_v = 1000;
 static int ctrl_polls, inval_writes;
 static int disk_busy;                        // polls of media.poll until DISK STATUS b0 falls; -1 never
 static std::string notice_text;
+static uint8_t nv_dirty;                     // NV STATUS b4..b6: the owners the machine wrote
+static int disk_gen[2];                      // msx_secbuf's m_gen: every write of DISK +0 of a unit toggles it (msx_secbuf.sv, dk_we at 3'd0)
 static uint32_t off(uint32_t addr) { return addr - DRV_ident_ADDR; }
 
 static uint8_t io_rd(uint32_t r)
@@ -57,7 +72,7 @@ static uint8_t io_rd(uint32_t r)
         return 0x80 | ((regs[off(DRV_machine_ctrl_ADDR)] & 4) && ctrl_polls > 2 ? 8 : 0);      // STATUS b7 no write in flight, b3 follows the load hold
     }
     if (r == off(DRV_disk_status_ADDR)) return disk_busy != 0 ? 1 : 0;
-    if (r == off(DRV_nv_ADDR) + 1) return regs[off(DRV_nv_ADDR)] & 1 ? 0x01 : 0x80;      // the NV window: READY while open, CLOSED after
+    if (r == off(DRV_nv_ADDR) + 1) return (regs[off(DRV_nv_ADDR)] & 1 ? 0x01 : 0x80) | (uint8_t)(nv_dirty << 4);      // the NV window: READY while open, CLOSED after; DIRTY
     return r < sizeof regs ? regs[r] : 0;
 }
 struct Write { uint32_t reg; uint8_t v; };
@@ -66,6 +81,10 @@ static void io_wr(uint32_t r, uint8_t v)
 {
     if (r == off(DRV_machine_ctrl_ADDR)) ctrl_polls = 0;
     if (r == off(DRV_machine_inval_ADDR)) inval_writes++;
+    if (r == off(DRV_disk_unit0_present_ADDR)) disk_gen[0] ^= 1;
+    if (r == off(DRV_disk_unit1_present_ADDR)) disk_gen[1] ^= 1;
+    const uint32_t nv = off(DRV_nv_ADDR);
+    if (r == nv + 8 && (v & 1) && regs[nv + 2] == 3 && regs[nv + 4] == 0x20 && regs[nv + 5] == 0) nv_dirty &= (uint8_t)~regs[nv + 6];   // GO: a write of DIRTY clears the bits
     writes.push_back({ r, v });
     if (r < sizeof regs) regs[r] = v;
 }
@@ -111,8 +130,10 @@ static uint64_t fs_fsize(SvcFile *f) { return files[f->path].d.size(); }
 static bool fs_writable(SvcFile *f) { return !files[f->path].ro; }
 static bool fs_sync(SvcFile *) { return true; }
 static void fs_close(SvcFile *f) { delete f; }
+static bool fail_saves;                      // the medium refuses the files of saves/ (G1)
 static bool fs_save(const char *path, const void *b, uint32_t n)
 {
+    if (fail_saves && strstr(path, "/saves/")) return false;
     MemFile &m = files[path];
     m.d.assign((const uint8_t *)b, (const uint8_t *)b + n);
     return true;
@@ -135,6 +156,8 @@ static bool mounted[2];
 static std::string mount_spec[2];
 static uint8_t ro_at_mount[2];
 static int cold_resets;
+static const CoreHooks *hooks;               // the library's table, once registered
+static void apply_reset_settings();
 static int ops_call(const char *name, const OpIn *in, int nin, OpResult *r)
 {
     std::string c = name;
@@ -148,42 +171,76 @@ static int ops_call(const char *name, const OpIn *in, int nin, OpResult *r)
     }
     if (strcmp(name, "sectors.mount") == 0 && nin == 2) {
         const int u = in[1].i;
+        if (strstr(in[0].s, "fail")) { snprintf(r->msg, sizeof r->msg, "cannot open the file"); return OPE_FAILED; }
         ro_at_mount[u] = regs[off(DRV_disk_unit0_ro_ADDR) + 8 * u];
         mounted[u] = true;
         mount_spec[u] = in[0].s;
+        // the base: eject_unit writes +0 = 0, announce the size and +0 = 1 (sectors.cc)
+        const uint32_t m = off(DRV_disk_unit0_present_ADDR) + 8 * (uint32_t)u;
+        io_wr(m, 0);
+        for (int i = 0; i < 4; i++) io_wr(m + 4 + (uint32_t)i, (uint8_t)((1440u >> (8 * i)) & 0xFF));
+        io_wr(m, 1);
         c += std::string(":") + in[0].s + ":" + std::to_string(u);
     } else if (strcmp(name, "sectors.eject") == 0 && nin == 1) {
         mounted[in[0].i] = false;
         mount_spec[in[0].i].clear();
+        io_wr(off(DRV_disk_unit0_present_ADDR) + 8 * (uint32_t)in[0].i, 0);
         c += ":" + std::to_string(in[0].i);
     } else if (strcmp(name, "machine.cold_reset") == 0) {
         cold_resets++;
+        calls.push_back(c);
+        // boot_cold_reset: flush_first (a failing write-back stops the reset), init, the reset-time settings, release (whose answer the base does not take: release_core)
+        if (!hooks) return OPE_OK;
+        if (hooks->media_flush(r->msg, (int)sizeof r->msg)) return OPE_FAILED;
+        hooks->init(r->msg, (int)sizeof r->msg);
+        apply_reset_settings();
+        hooks->release(r->msg, (int)sizeof r->msg);
+        return OPE_OK;
     }
     calls.push_back(c);
     return OPE_OK;
 }
 
-static int settings_find(const char *key) { return strcmp(key, "Video system") == 0 ? 7 : -1; }
-static int stored_system = 0;
-static LibRecord rec;
-static int settings_value(int ix) { return ix == 7 ? stored_system : -1; }
-static void settings_apply(int ix)           // the base: the setting's apply operation with the value in force
+// the settings: 7 "Video system" (live), 8 "Slot 1" and 9 "Slot 2" (when = reset)
+static int settings_find(const char *key)
 {
-    for (int i = 0; ix == 7 && i < rec.nops; i++) {
-        if (strcmp(rec.ops[i].name, "msx.set_system") == 0) {
+    return strcmp(key, "Video system") == 0 ? 7 : strcmp(key, "Slot 1") == 0 ? 8 : strcmp(key, "Slot 2") == 0 ? 9 : -1;
+}
+static int stored_system = 0;
+static int stored_slot[2];                   // 0 = "Cartridge file" (desc.toml's default)
+static LibRecord rec;
+static int settings_value(int ix) { return ix == 7 ? stored_system : ix == 8 || ix == 9 ? stored_slot[ix - 8] : -1; }
+static bool settings_set(int ix, int v)      // stores, does not apply (svc_settings.h)
+{
+    if (ix == 7) stored_system = v;
+    else if (ix == 8 || ix == 9) stored_slot[ix - 8] = v;
+    else return false;
+    return true;
+}
+static void apply_op(const char *name, int v)
+{
+    for (int i = 0; i < rec.nops; i++) {
+        if (strcmp(rec.ops[i].name, name) == 0) {
             OpArgs a;
             OpOut o;
             char msg[80] = "";
             memset(&a, 0, sizeof a);
             memset(&o, 0, sizeof o);
             a.n = 1;
-            a.iv[0] = stored_system;
+            a.iv[0] = v;
             o.msg = msg;
             o.msglen = sizeof msg;
             rec.ops[i].fn(0, a, o);
         }
     }
 }
+static void settings_apply(int ix)           // the base: the setting's apply operation with the value in force
+{
+    if (ix == 7) apply_op("msx.set_system", stored_system);
+    if (ix == 8) apply_op("msx.slot_type_1", stored_slot[0]);
+    if (ix == 9) apply_op("msx.slot_type_2", stored_slot[1]);
+}
+static void apply_reset_settings() { settings_apply(8); settings_apply(9); }     // regset_apply(all = false): every when = "reset" setting, changed or not
 
 // the context
 static bool ctx_core_folder(const char *sub, char *out, int n)
@@ -330,6 +387,7 @@ int main()
     settings.size = sizeof settings;
     settings.find = settings_find;
     settings.value = settings_value;
+    settings.set = settings_set;
     settings.apply = settings_apply;
     sys.size = sizeof sys;
     sys.ms = sys_ms;
@@ -384,6 +442,7 @@ int main()
     CHECK(rec.poll.op && strcmp(rec.poll.op, "msx.poll") == 0 && rec.poll.period_ms == 5 && rec.poll.when_frozen && op_index(rec.poll.op) >= 0 && rec.ops[op_index(rec.poll.op)].nargs == 0);
     CHECK(rec.nexport_list == 1 && strcmp(rec.export_list[0].name, "corehooks") == 0 && rec.export_list[0].major == 1);
     const CoreHooks *h = (const CoreHooks *)rec.export_list[0].table;
+    hooks = h;
     const uint32_t hsize = offsetof(CoreHooks, freeze_start) + sizeof(void (*)(void));
     CHECK(h && h->size == rec.export_list[0].size && h->size == hsize);
     CHECK(h && h->init && h->release && h->start && h->cold_start && h->media_flush && h->media_pending && h->freeze_start && !h->warm_reset && !h->menu_closed);
@@ -429,15 +488,16 @@ int main()
     kbd.release_all = kbd_rel;
     msx_test_set_kbd(&kbd);
     const std::string src = "cores/msx/app/data/msx_mister/tools/CreateMSXpack/ROM/cbios/";
-    for (const char *n : { "cbios_main_msx1.rom", "cbios_logo_msx1.rom" }) {
+    for (const char *n : { "cbios_main_msx1.rom", "cbios_logo_msx1.rom", "cbios_main_msx1_eu.rom" }) {
         const std::vector<uint8_t> d = read_host(src + n);
         files[std::string("/h/msx/roms/") + n].d = d;
         CHECK(d.size() >= 16384);
     }
     regs[off(DRV_machine_variant_ADDR)] = 1;
 
-    // L6
+    // L6: the start is init, every setting, release
     CHECK(h->init(msg, sizeof msg) == 0);
+    apply_reset_settings();
     int rr = h->release(msg, sizeof msg);
     CHECK(rr == 0 && (regs[ctrl] & 5) == 0 && inval_writes == 1);
     CHECK(strstr(state_of("msx.status"), "Loaded C-BIOS") != nullptr);
@@ -468,11 +528,16 @@ int main()
     calls.clear();
     CHECK(run_op("msx.disk_mount", { 0, 0 }, "/d/small.dsk") == OPE_FAILED && strstr(out_text.c_str(), "737280") != nullptr && count_calls("sectors.mount") == 0);
     CHECK(run_op("msx.disk_mount", { 0, 0 }, "/d/none.dsk") == OPE_FAILED && count_calls("sectors.mount") == 0);
+    int gen_was = disk_gen[0];
     CHECK(run_op("msx.disk_mount", { 0, 0 }, "/d/a.dsk") == OPE_OK && mount_spec[0] == "/d/a.dsk" && ro_at_mount[0] == 0 && count_calls("machine.cold_reset") == 0);
+    // B2: the base writes +0 twice (0, then 1); msx_clk stands while the menu is open, so the faces would see no change: the mount ends on an odd count
+    CHECK(disk_gen[0] != gen_was && regs[off(DRV_disk_unit0_present_ADDR)] == 1);
     // C-BIOS MSX1 (loaded in L6) has no disk drive: the disk is mounted, and the answer says it is not read
     printf("     %s\n", out_text.c_str());
     CHECK(out_text == "a.dsk in drive A. The machine has no disk drive: set Slot 1 to FDC, or choose a machine with one");
+    gen_was = disk_gen[1];
     CHECK(run_op("msx.disk_mount", { 1, 0 }, "/d/b.dsk") == OPE_OK && mount_spec[1] == "/d/b.dsk" && ro_at_mount[1] == 1);              // a read-only file: the bit is set before the base mounts
+    CHECK(disk_gen[1] != gen_was);
     CHECK(regs[off(DRV_disk_unit1_ro_ADDR)] == 1 && regs[off(DRV_disk_unit0_ro_ADDR)] == 0);
     unit_spec[0] = "/d/a.dsk";
     unit_spec[1] = "/d/b.dsk";
@@ -591,6 +656,141 @@ int main()
     h->freeze_start();
     CHECK(run_op("msx.nv_autosave", { 1 }) == OPE_OK && run_op("msx.poll") == OPE_OK && notice_text.find("save") == std::string::npos);
     ctx_state_v &= ~CTX_FROZEN;
+
+    // L11 (B1): the base applies "Slot 1" / "Slot 2" at every Reset, changed or not; only a value that differs from the last one changes the slot
+    OpResult rres;
+    auto reset = [&]() { memset(&rres, 0, sizeof rres); return ops_call("machine.cold_reset", nullptr, 0, &rres); };
+    stored_slot[0] = stored_slot[1] = 0;                       // the person sets both back to "Cartridge file"
+    CHECK(reset() == OPE_OK && state_of("msx.cart1") == nullptr);
+    job_step_v = false;
+    CHECK(run_op("msx.cart_insert", { 0 }, "/u/game.rom", nullptr) == OPE_OK && strstr(state_of("msx.cart1"), "game.rom") != nullptr && stored_slot[0] == 0);
+    // Choose mapper: the chosen configuration loads, and the Reset after it keeps it
+    uint32_t ncfg = 0;
+    const msxload::RomCfg *cfgs = msxload::rom_cfgs(&ncfg);
+    CHECK(ncfg > 1);
+    const msxload::RomCfg *chosen = nullptr;
+    for (uint32_t i = 0; i < ncfg && !chosen; i++) if (strstr(cfgs[i].name, "SRAM") == nullptr && strstr(cfgs[i].name, "lash") == nullptr) chosen = &cfgs[i];
+    CHECK(chosen != nullptr);
+    char idtxt[12];
+    snprintf(idtxt, sizeof idtxt, "%u", chosen ? chosen->id : 0u);
+    int inv = inval_writes;
+    CHECK(run_op("msx.cart_mapper", { 0 }, idtxt, nullptr) == OPE_OK && inval_writes == inv + 1);
+    printf("     mapper chosen: %s\n", state_of("msx.cart1") ? state_of("msx.cart1") : "(empty)");
+    CHECK(chosen && state_of("msx.cart1") && strstr(state_of("msx.cart1"), chosen->name) != nullptr && strstr(state_of("msx.cart1"), "chosen") != nullptr);
+    CHECK(chosen && h->slot_spec(0, msg, sizeof msg) > 0 && strstr(msg, chosen->name) == msg);
+    inv = inval_writes;
+    CHECK(reset() == OPE_OK && inval_writes == inv);
+    CHECK(chosen && state_of("msx.cart1") && strstr(state_of("msx.cart1"), chosen->name) != nullptr && strstr(state_of("msx.cart1"), "chosen") != nullptr);
+    // a ROM inserted over a firmware type: the setting follows the insert, the next Reset keeps the ROM. The new type tells the base that the slot's spec changed (now "")
+    stored_slot[0] = 2;                                        // "SCC", value 2 of "Slot 1"
+    notified.clear();
+    reset();
+    CHECK(state_of("msx.cart1") && strcmp(state_of("msx.cart1"), "SCC") == 0);
+    CHECK(notified.size() == 1 && notified[0] == "Cart 1" && h->slot_spec(0, msg, sizeof msg) == 0);
+    notified.clear();
+    reset();
+    CHECK(notified.empty());
+    CHECK(run_op("msx.cart_insert", { 0 }, "/u/game.rom", nullptr) == OPE_OK && strstr(state_of("msx.cart1"), "game.rom") != nullptr);
+    CHECK(stored_slot[0] == 0);
+    inv = inval_writes;
+    CHECK(reset() == OPE_OK && inval_writes == inv && state_of("msx.cart1") && strstr(state_of("msx.cart1"), "game.rom") != nullptr);
+    // eject of a firmware type: the slot and the setting say empty, and stay so after the Reset
+    stored_slot[0] = 2;
+    reset();
+    CHECK(run_op("msx.cart_eject", { 0 }) == OPE_OK && state_of("msx.cart1") == nullptr && stored_slot[0] == 7);
+    CHECK(reset() == OPE_OK && state_of("msx.cart1") == nullptr);
+    // a ROM ejected from "Cartridge file": the setting stays (a cartridge file without a file is empty)
+    stored_slot[0] = 0;
+    reset();
+    CHECK(run_op("msx.cart_insert", { 0 }, "/u/game.rom", nullptr) == OPE_OK);
+    CHECK(run_op("msx.cart_eject", { 0 }) == OPE_OK && state_of("msx.cart1") == nullptr && stored_slot[0] == 0);
+
+    // L12 (B3): a Reset without a load keeps no handle on machine.sel: the machine chosen next in F5 is read whole
+    int cb = -1, eu = -1;
+    for (uint32_t i = 0; i < msxpack::machine_count(); i++) {
+        msxpack::MachineInfo mi;
+        if (!msxpack::machine_info(i, &mi)) continue;
+        if (!strcmp(mi.id, "C-BIOS/MSX - C-BIOS")) cb = (int)i;
+        if (!strcmp(mi.id, "C-BIOS/MSX - C-BIOS EU")) eu = (int)i;
+    }
+    CHECK(cb >= 0 && eu >= 0);
+    CHECK(run_op("msx.pick", { cb }) == OPE_OK && files.count("/h/msx/machine.sel") == 1);
+    inv = inval_writes;
+    CHECK(reset() == OPE_OK && inval_writes == inv);          // the same machine: no load
+    CHECK(run_op("msx.pick", { eu }) == OPE_OK);
+    printf("     picked: %s / %s\n", state_of("msx.machine"), state_of("msx.status"));
+    CHECK(strstr(state_of("msx.machine"), "EU") != nullptr && strstr(state_of("msx.status"), "EU") != nullptr);
+    CHECK(run_op("msx.pick", { cb }) == OPE_OK && strstr(state_of("msx.machine"), "EU") == nullptr);
+
+    // L13 (G1): a battery save that fails stops the first action with the reason, the same action again goes on, the save is retried until it works
+    int sram_cfg = -1;
+    for (uint32_t i = 0; i < ncfg && sram_cfg < 0; i++) if (strstr(cfgs[i].name, "SRAM")) sram_cfg = cfgs[i].id;
+    CHECK(sram_cfg >= 0);
+    std::vector<uint8_t> big(128 * 1024, 0);
+    big[0] = 'A';
+    big[1] = 'B';
+    files["/u/sram.rom"].d = big;
+    // a ROM whose mapper is not known: the insert says so, and "Choose mapper" loads it (B1: the Reset of the choice kept the choice)
+    CHECK(run_op("msx.cart_insert", { 0 }, "/u/sram.rom", nullptr) == OPE_FAILED && strstr(out_text.c_str(), "Cartridge 1 -> Choose mapper") != nullptr);
+    snprintf(idtxt, sizeof idtxt, "%d", sram_cfg);
+    CHECK(run_op("msx.cart_mapper", { 0 }, idtxt, nullptr) == OPE_OK);
+    printf("     SRAM cartridge: %s\n", state_of("msx.status"));
+    CHECK(strstr(state_of("msx.status"), "Loaded") == state_of("msx.status") && strstr(state_of("msx.status"), "sram.rom") != nullptr);
+    nv_dirty = 2;
+    CHECK(h->media_pending());
+    fail_saves = true;
+    notice_text.clear();
+    int rc1 = reset();
+    printf("     a save that fails: %d \"%s\"\n", rc1, rres.msg);
+    CHECK(rc1 == OPE_FAILED && strstr(rres.msg, "not saved") != nullptr && strstr(rres.msg, "again") != nullptr);
+    CHECK(reset() == OPE_OK && strstr(notice_text.c_str(), "not saved") != nullptr);     // the repeat goes on, and says what it left
+    CHECK(h->media_pending());                                 // the save waits for its retry
+    fail_saves = false;
+    CHECK(h->media_flush(msg, sizeof msg) == 0 && files.count("/h/msx/saves/sram.sav") == 1 && !h->media_pending());
+    // after a save that worked, the next failure stops once again
+    nv_dirty = 2;
+    fail_saves = true;
+    CHECK(run_op("msx.cart_eject", { 0 }) == OPE_FAILED && strstr(out_text.c_str(), "again") != nullptr && state_of("msx.cart1") != nullptr);
+    CHECK(run_op("msx.cart_eject", { 0 }) == OPE_OK && state_of("msx.cart1") == nullptr);
+    printf("     ejected unsaved: %s\n", state_of("msx.status"));
+    CHECK(strstr(state_of("msx.status"), "not saved") != nullptr);      // the load after it keeps the sentence (nit 4)
+    fail_saves = false;
+    nv_dirty = 0;
+
+    // L14 (G3): the menu open: media.poll only while the disk has a sector to write or a request waits, never in the poll right after freeze_start
+    disk_busy = 0;
+    regs[off(DRV_disk_mbox_ADDR)] = 0;
+    ctx_state_v |= CTX_FROZEN | CTX_MENU_OPEN;
+    h->freeze_start();
+    media_polls = 0;
+    disk_busy = 2;
+    CHECK(run_op("msx.poll") == OPE_OK && media_polls == 0);   // beside the base's rawkeys_menu(open), which runs without the core lock
+    CHECK(run_op("msx.poll") == OPE_OK && media_polls == 1);
+    CHECK(run_op("msx.poll") == OPE_OK && media_polls == 2 && disk_busy == 0);
+    CHECK(run_op("msx.poll") == OPE_OK && media_polls == 2);   // drained: the key engine stays off
+    regs[off(DRV_disk_mbox_ADDR)] = 1;
+    CHECK(run_op("msx.poll") == OPE_OK && media_polls == 3);   // a request waits
+    regs[off(DRV_disk_mbox_ADDR)] = 0;
+    ctx_state_v &= ~(CTX_FROZEN | CTX_MENU_OPEN);
+    CHECK(run_op("msx.poll") == OPE_OK && media_polls == 4);   // running: every poll
+
+    // L15: the nits
+    ask_op.clear();
+    CHECK(state_of("msx.cart1") == nullptr && run_op("msx.cart_mapper_1") == OPE_FAILED && strstr(out_text.c_str(), "Cartridge 1 holds no ROM file") != nullptr && ask_op.empty());
+    CHECK(run_op("msx.nv_save") == OPE_OK && out_text.find("saved") == std::string::npos);
+    printf("     nothing to save: %s\n", out_text.c_str());
+    CHECK(run_op("msx.disk_create", { 720 }, "my.disk") == OPE_OK && files.count("/m/my.disk.dsk") == 1);
+    CHECK(run_op("msx.disk_create", { 720 }, "Two.DSK") == OPE_OK && files.count("/m/Two.DSK") == 1 && files.count("/m/Two.DSK.dsk") == 0);
+    files["/d/fail.dsk"].d.assign(737280, 0);
+    files["/d/fail.dsk"].ro = true;
+    CHECK(regs[off(DRV_disk_unit0_ro_ADDR)] == 0);
+    CHECK(run_op("msx.disk_mount", { 0, 0 }, "/d/fail.dsk") == OPE_FAILED && regs[off(DRV_disk_unit0_ro_ADDR)] == 0);
+    job_step_v = true;
+    rc = run_op("msx.cart_insert", { 1 }, "/u/game.rom", nullptr);
+    CHECK(rc == (OPE_OK | 0x10000) && h->slot_spec(1, msg, sizeof msg) == 0);
+    for (steps = 0; rc == (OPE_OK | 0x10000) && steps < 1000; steps++) rc = run_op("msx.cart_insert", { 1 }, "/u/game.rom", nullptr);
+    CHECK(rc == OPE_OK && h->slot_spec(1, msg, sizeof msg) > 0);
+    job_step_v = false;
 
     printf(fails ? "test_msx: FAILED\n" : "test_msx: ok\n");
     return fails ? 1 : 0;

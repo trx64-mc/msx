@@ -80,6 +80,9 @@ C-BIOS and an own machine; per item a note in `msx.md`:
 - the USB keyboard types (the `media.poll` fix);
 - **new:** a disk into a machine without a drive (C-BIOS): the answer names it, "and reset" shows the notice at the next menu opening, F5 "Last load" names it; drive B on
   a one-drive machine says "only drive A".
+- **review fixes (section 8):** a disk swapped in the menu while DOS runs: `FILES` lists the new disk and nothing of the old one is written to it (B2, WD and TC machine);
+  "Choose mapper", Reset, the mapper stays; a ROM inserted with Slot 1 = SCC stays after Reset and Slot 1 reads "Cartridge file"; F5 machine change after a plain Reset
+  (B3); keys typed in the open menu do not reach the MSX (G3); a save file made unreadable (e.g. a wrong header) is not overwritten by the autosave (G2).
 
 ## 6. What stays untested before the board
 
@@ -98,3 +101,35 @@ C-BIOS and an own machine; per item a note in `msx.md`:
 - Without the firmware pack (not writable) a ROM cartridge's configuration cannot be read either: the load stops with `ERR_NOT_FW_CONF` (`msxload.cc` `search_crc`) and
   msxload's generic text, while a firmware slot type gets the app's sentence "needs the cartridge firmware pack, which cannot be written". Not silent; read in the code,
   not tested.
+
+## 8. Review fixes (media review of 2026-12-21, app only, no gateware)
+
+The review (3 blockers, 3 bugs, 12 nits) was checked against the code; every finding held. Each blocker and bug has a test that failed before the fix (`test_msx` L8, L11-L15,
+`test_machine_app` M8, `test_msxnv` N7). `test_msx`'s fake base now does what `boot_cold_reset` does (media_flush, init, every reset-time setting, release) and its
+`sectors.mount` writes DISK +0 = 0, size, +0 = 1 like `sectors.cc`.
+
+- **B1 fixed.** `slot_type_op` remembers the value it last applied (`g_slot_set`) and does nothing for the same value; `set_slot_type` with the slot's own type changes nothing,
+  another type keeps path and mapper (they come back with "Cartridge file"). The setting follows the slot (`slot_setting_follow`) after insert, eject, cancel and the mount slots
+  (a ROM = "Cartridge file", an emptied firmware type = "Empty"), and a new type calls `mount_notify` so the stored spec is "" and the next start does not put the ROM back.
+- **B2 fixed (app).** `mount_disk` writes DISK +0 = 1 once more after a good `sectors.mount`: three toggles of `m_gen` per mount, an odd count the faces see as a change
+  after the freeze (`msx_wdface.sv` / `msx_tcface.sv`: `gen_q != d_gen` latches `dskchg`; while the clock runs each toggle latches the same flag). Eject is one write: odd already.
+  Left: a mount the base makes by itself while frozen (config load: a reset follows; a REST mount with the menu open) still toggles twice.
+- **B3 fixed.** `chosen()` closes the read cache right after reading `machine.sel`, on every path.
+- **G1 fixed.** A failed write (save image, or the disk's queue not draining) stops the first action that needs it with the reason and "Do it again to go on without it"; the
+  same action again goes on with a notice. The write is retried at every later flush; the mark clears when a write works or nothing waits. It stops once on purpose: Return to
+  host leaves the core, where no notice is read. Autosave failures are notices only.
+- **G2 fixed.** `msxnv::load` names in `unloaded` every owner whose file is there and did not load (no open: `Files::exists` = `fs->stat`; header or flash header mismatch;
+  window failure; LOST). Those owners (`nv_keep`) are left out of the autosave, `media_flush`, the save before a reload and `media_pending`; the status and a notice say
+  "<file> not loaded, not overwritten (Save battery RAM now replaces it)". Only "Save battery RAM now" writes them.
+- **G3 fixed.** With the menu open (`CTX_FROZEN` or `CTX_MENU_OPEN`) `msx.poll` calls `media.poll` only while DISK STATUS b0 or MBOX b0 is set, and never in the poll that
+  takes `freeze_start`'s mark. Left: while a sector drains with the menu open, `rawkeys_pace` still runs (the base has no operation for the mailbox alone).
+- Nits fixed: 1 (`NAME.tmp` loads when `NAME` is gone), 2 (window opened before the queue wait, save and load), 3 (LOST cleared before the load's writes, read after: owner 0
+  named, text), 4 (the reload's failed save kept in the status, with a notice; not a stop: the door before the load already stopped once, G1), 5 (`slot_spec` -1 when it
+  does not fit), 6 (the slot in "mapper is not known" from `loader.r.cart_id`), 7 (a status with a warning becomes a notice, its tail when longer than 199 bytes), 8, 9, 10
+  (".dsk" added unless the name ends in it, any case), 11 (the old read-only bit back when the mount fails), 12 (`slot_spec` 0 while the insert job runs; `mount_notify` at its end).
+- Nit 10 left in part: "Create blank disk" always goes into drive A (D7: the task carries no drive; a drive choice needs a menu change).
+- Tests (one at a time, `nice -n 20`, never `test_machine.cc`): `msx` test_msx 133, test_machine_app 156, test_msxdisk 43, test_msxkbd 96, test_msxload 159, test_msxnv
+  2289, test_pack 378, test_vendor 41 checks, all green; `cores/msx2`'s library (regenerated) under the same tests except test_vendor: green. `descrec.py compile` (records
+  byte-equal to before: comments only), `app_build.py --dry-run`, `make_variant.py msx2 --check`: both cores.
+- Later, gateware (next run that moves the keys): a sticky per-unit change flag in `msx_secbuf` (set on cpu_clk by every mount event, cleared by the face's ack) would make
+  any mount visible whatever the count; and a CM of a sector whose page is dirty after a mount (`msx_secbuf.sv` CM path), same owner, lower priority.

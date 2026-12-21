@@ -31,7 +31,8 @@ struct Regs {
 
 // The files, by path. A handle is the implementation's; open() returns null when it cannot. The paths of this file are relative to the core's folder
 // ("saves/<name>"); the implementation resolves them and creates the folder "saves" with the first create(). rw = false: read only. write() beyond the end
-// extends. create() makes (or empties) the file. rename() replaces nothing: the caller removes the target first.
+// extends. create() makes (or empties) the file. rename() replaces nothing: the caller removes the target first. exists() (may be null) tells a file that is
+// there from none when open() fails; without it such a file counts as none.
 struct Files {
     void *ctx;
     void *(*open)(void *, const char *path, bool rw);
@@ -43,6 +44,7 @@ struct Files {
     bool (*create)(void *, const char *path);
     bool (*remove)(void *, const char *path);
     bool (*rename)(void *, const char *from, const char *to);
+    bool (*exists)(void *, const char *path) = nullptr;
 };
 
 struct Flash { bool en; uint32_t addr, lo, size; };   // flash_area_t: system address, chip address of its first byte, size in 8 KiB units
@@ -56,13 +58,16 @@ struct Cfg {
     }
 };
 
-// Called under the reset hold, after STATUS b3 has fallen: writes the FLASH table, clears FLMAP, loads every owner whose file exists and whose header
-// matches (as far as nvram.sv loads it), clears DIRTY. path[o] is the file of owner o (null or "" = none). No file: nothing is loaded and nothing is
-// created. Returns 0, or -1 with a text in msg.
-int load(const Regs &, const Files &, const Cfg &, const char *const path[3], char *msg, int msglen);
+// Called under the reset hold, after STATUS b3 has fallen: opens the window, waits for the machine's writes to settle, writes the FLASH table, clears FLMAP,
+// loads every owner whose file exists and whose header matches (as far as nvram.sv loads it; NAME.tmp when NAME is gone: a replace that removed NAME and
+// did not rename), clears DIRTY, reads LOST. path[o] is the file of owner o (null or "" = none). No file: nothing is loaded and nothing is created.
+// Returns 0, or -1 with a text in msg. *unloaded (may be null): the present owners whose file is there and did not load - it does not open, its header
+// (or a flash cartridge's) does not match, the window failed before or while it loaded, a device-RAM write was LOST (owner 0). The caller must not write
+// over those files with what the machine holds instead (media review G2).
+int load(const Regs &, const Files &, const Cfg &, const char *const path[3], char *msg, int msglen, unsigned *unloaded = nullptr);
 // Writes the images of the owners in `which` (bit o) that are present: each rebuilt whole into NAME.tmp, then NAME removed and NAME.tmp renamed to NAME;
-// a failure leaves NAME as it was. The owner's DIRTY bit is cleared before its data is read. Returns 0, or -1 with a text in msg (the owners before
-// the failing one are saved).
+// a failure leaves NAME as it was. The window is opened (the CPU held) before the wait for the machine's writes to settle, and the owner's DIRTY bit is
+// cleared before its data is read. Returns 0, or -1 with a text in msg (the owners before the failing one are saved).
 int save(const Regs &, const Files &, const Cfg &, const char *const path[3], unsigned which, char *msg, int msglen);
 unsigned dirty(const Regs &);   // NV STATUS b4..b6 as bit 0..2
 

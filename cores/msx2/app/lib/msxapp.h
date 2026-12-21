@@ -66,6 +66,7 @@ struct App {
     char rows[ROWS_BYTES];
     uint32_t rows_for;                      // the machine the rows were made for (0xFFFFFFFF: not made)
     char status[STATUS_BYTES];              // the last load's answer: "" before the first, "Loaded ..." or the reason it failed
+    bool warn;                              // the status carries a sentence the person has to see (a cartridge not used, the saves, a disk without its drive): msx.cc gives it as a notice
 
     // the cartridges
     Slot slot[2];
@@ -75,6 +76,8 @@ struct App {
     char nvpath[3][MAX_PATH];
     bool nv_valid;
     unsigned nv_failed;                     // owners (bit o) whose save failed: msxnv cleared their DIRTY bit, so the app remembers them and retries
+    unsigned nv_keep;                       // owners whose file is there and did not load (msxnv::load's `unloaded`): written only by the task (nv_save, user), never over by the RAM
+    char nvlost[160];                       // what the save before the reload said when it failed ("" = fine): load_end keeps it in the status
     // D3: what the last good load was made of
     struct Fingerprint {
         bool valid;
@@ -124,7 +127,8 @@ namespace msxapp {
 
 // ---- the cartridge slots (3.1). s is 0 (slot A, "Slot 1" / "Cartridge 1") or 1 (slot B). Nothing here loads: the next load takes them.
 // The firmware types a slot offers (4.2, decision 1 of 2026-12-18): A: file, FDC, SCC, SCC+, FM-PAC, MegaSCC+ 1MB, GameMaster2, empty; B: file, SCC, SCC+, FM-PAC, MegaSCC+ 2MB, MegaRAM ASCII-8K
-// 1MB, MegaRAM ASCII-16K 2MB, empty. A type the slot does not offer: false.
+// 1MB, MegaRAM ASCII-16K 2MB, empty. A type the slot does not offer: false. The type the slot has already changes nothing (the mapper chosen, the last load's how stay); another type keeps
+// the path and its mapper (they come back with "Cartridge file") and clears how.
 bool set_slot_type(App *a, int s, uint8_t typ);
 // A ROM file in the slot (typ becomes CART_TYP_ROM, cfg CFG_AUTO); "" = the slot is emptied (CART_TYP_EMPTY). Refused, with the reason in msg: no such file, an empty file, more than MAX_ROM_BYTES.
 bool set_cart(App *a, int s, const char *path, char *msg, int msglen);
@@ -132,8 +136,8 @@ bool set_cart(App *a, int s, const char *path, char *msg, int msglen);
 bool set_mapper(App *a, int s, uint8_t cfg);
 // The row of the slot for the menu: "game.rom (KonamiSCC, database)", "FM-PAC", "empty"; cut to n - 1; returns the length.
 int slot_label(const App *a, int s, char *buf, int n);
-// The spec the base stores for a mounted cartridge: "<mapper name> <path>" when the mapper was chosen, else "<path>"; "" for a slot without a ROM file. slot_parse reads it back (store only: it
-// stats the file for the size limit like set_cart) and returns 0, or -1 with the reason in msg.
+// The spec the base stores for a mounted cartridge: "<mapper name> <path>" when the mapper was chosen, else "<path>"; "" (0) for a slot without a ROM file, -1 when it does not fit in n - 1
+// bytes (core_hooks.h slot_spec). slot_parse reads it back (store only: it stats the file for the size limit like set_cart) and returns 0, or -1 with the reason in msg.
 int slot_spec(const App *a, int s, char *buf, int n);
 int slot_parse(App *a, int s, const char *spec, char *msg, int msglen);
 // ask_list rows "id TAB name LF" of the mappers of the file in slot s, "Auto" first (id 255); the current one is not marked here.
@@ -147,17 +151,19 @@ void force_reload(App *a);                  // "Restart core"; also what a faile
 // ---- the load in steps (the walk of msxload::load_step, the saves after the reset under load_end)
 // The same sequence as load(), for machine `index` and the slots. begin: prepare, the request from the slots (a missing firmware ROM is refused naming file and SHA1, D1), msxload::load_begin.
 // 0 on success; the bus and the memory must stay valid until load_end. step: msxload::LOAD_MORE while there is more, 0 when the walk is done, else an error (text in msg, CTRL b2 cleared). end:
-// tables, handshake, the saves (msxnv::load from after_reset), INVAL; 0 = loaded (CTRL b0 still set, the release is the caller's); the saves' trouble and a cartridge that is not there go into the
-// status text but do not fail the load. After an error the next needs_load answers true.
+// tables, handshake, the saves (msxnv::load from after_reset), INVAL; 0 = loaded (CTRL b0 still set, the release is the caller's); the saves' trouble (a file that did not load: kept from being
+// written over, nv_keep), the save before the reload that failed, and a cartridge that is not used go into the status text (and set warn) but do not fail the load. After an error the next
+// needs_load answers true.
 int load_begin(App *a, uint32_t index, const msxload::Bus &bus, const msxload::Mem &mem, char *msg, int msglen);
 int load_step(App *a, uint8_t *pct, char *msg, int msglen);
 int load_end(App *a, char *msg, int msglen);
 
 // ---- the saves of the last good load
 // Writes the owners of `which` (bit 0 machine, 1 slot A, 2 slot B) that are present; 0 also when there is nothing to do (no load yet, no file system). which = msxnv::dirty() for the autosave and
-// media_flush, 7 for the task. Owners whose save failed earlier are retried with it. -1 with a text in msg (one owner failing does not stop the others).
-int nv_save(App *a, unsigned which, char *msg, int msglen);
-bool nv_pending(App *a);                    // some owner is dirty or a save failed and waits for its retry
+// media_flush, 7 for the task. Owners whose save failed earlier are retried with it. An owner of nv_keep (its file did not load) is left out unless `user` (the task "Save battery RAM now"):
+// what the machine holds then did not come from that file. -1 with a text in msg (one owner failing does not stop the others). *written (may be null): the owners whose file was written.
+int nv_save(App *a, unsigned which, char *msg, int msglen, bool user = false, unsigned *written = nullptr);
+bool nv_pending(App *a);                    // some owner (not in nv_keep) is dirty or a save failed and waits for its retry
 
 // ---- the drives of the last good load
 // msx_config.fdd[1:0] of the tables (msxload.h LD_CONFIG byte 1): bit u = the machine has drive u (A = 0, B = 1), from its own controller or from the FDC cartridge in slot A. msx_secbuf.sv
@@ -166,7 +172,7 @@ int drives(const App *a);
 // A disk in drive `unit` that the loaded machine does not have is mounted but never read. true with the sentence for the person in out ("The machine has no disk drive: set Slot 1 to FDC, or choose
 // a machine with one" / "The machine has only drive A"); false when the drive is there or nothing is known (out is then "").
 bool drive_missing(const App *a, int unit, char *out, int cap);
-// "; <text>" appended to the status of the last load (msx.status), cut at STATUS_BYTES
+// "; <text>" appended to the status of the last load (msx.status), cut at STATUS_BYTES; sets warn
 void status_note(App *a, const char *text);
 
 }  // namespace msxapp

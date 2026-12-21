@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // See msxnv.h. The layout is nvram.sv's, read from its instructions: segments 0 header, 1 SRAM, 2 RTC, 3 Matsushita, 4 S1985, 5 flash header, 6 flash blocks
 // (the states of nvram.sv:169-173), seg_on as nvram.sv:195-197, the flash address as nvram.sv:203-212. The register protocol is the window of rtl/own/msx_devram.sv; the sequence of this file is that of
-// sim/nv/nv_app.cc, which the test uses as the oracle. No heap: one sector on the stack, the files are streamed.
+// sim/nv/nv_app.cc, which the test uses as the oracle (it compares files and machines, not the order of the accesses), with three differences: the window opens before the wait for the
+// machine's writes (the oracle waits first), load clears LOST before its writes and reads it after them, and load takes NAME.tmp where NAME is gone. No heap: one sector on the stack, the
+// files are streamed.
 #include "msxnv.h"
 #include <string.h>
 
@@ -220,6 +222,36 @@ bool commit(const Files &f, const char *path)
     return f.rename(f.ctx, tmp, path);
 }
 
+// The image of an owner: NAME, else NAME.tmp (commit removed NAME and the rename did not happen: the finished image is only there). The handle, or null;
+// *there: a file is there, also when it does not open (Files::exists; without it a file that does not open counts as none).
+void *open_image(const Files &f, const char *path, bool *there)
+{
+    char tmp[MAX_PATH_TMP];
+    *there = false;
+    void *h = f.open(f.ctx, path, false);
+    if (h) { *there = true; return h; }
+    if (f.exists && f.exists(f.ctx, path)) { *there = true; return nullptr; }
+    if (!tmp_name(path, tmp)) return nullptr;
+    h = f.open(f.ctx, tmp, false);
+    if (h) { *there = true; return h; }
+    if (f.exists && f.exists(f.ctx, tmp)) *there = true;
+    return nullptr;
+}
+
+// the present owners from `from` on whose image is there: what a load that stopped there did not load
+unsigned images_there(const Files &f, const Cfg &c, const char *const path[3], int from)
+{
+    unsigned m = 0;
+    for (int o = from; o < 3; o++) {
+        if (!c.present(o) || !path[o] || !path[o][0]) continue;
+        bool there = false;
+        void *h = open_image(f, path[o], &there);
+        if (h) f.close(f.ctx, h);
+        if (there) m |= 1u << o;
+    }
+    return m;
+}
+
 }  // namespace
 
 unsigned dirty(const Regs &r) { return (r.rd(r.ctx, NV_STATUS) >> 4) & 7; }
@@ -234,8 +266,10 @@ int save(const Regs &r, const Files &f, const Cfg &c, const char *const path[3],
         char tmp[MAX_PATH_TMP];
         if ((todo >> o & 1) && !tmp_name(path[o], tmp)) { setmsg(msg, msglen, "save path too long: ", path[o]); return -1; }
     }
-    if (!queue_empty(r)) { setmsg(msg, msglen, "save: the machine's writes do not settle"); return -1; }
+    // the window first: it holds the CPU, so no write starts after the wait below (a write between the wait and the hold would have its DIRTY bit cleared by
+    // clear_dirty while it is still on its way to memory)
     if (!nv_open(r)) { nv_close(r); setmsg(msg, msglen, "save: the NV window does not open"); return -1; }
+    if (!queue_empty(r)) { nv_close(r); setmsg(msg, msglen, "save: the machine's writes do not settle"); return -1; }
     unsigned done = 0;
     int fail = 0;                // 1 window, 2 file, 3 create
     const char *failpath = "";
@@ -269,15 +303,33 @@ int save(const Regs &r, const Files &f, const Cfg &c, const char *const path[3],
     return 0;
 }
 
-int load(const Regs &r, const Files &f, const Cfg &c, const char *const path[3], char *msg, int msglen)
+int load(const Regs &r, const Files &f, const Cfg &c, const char *const path[3], char *msg, int msglen, unsigned *unloaded)
 {
-    if (!queue_empty(r)) { setmsg(msg, msglen, "load: the machine's writes do not settle"); return -1; }   // what the machine wrote is not to land over the image
-    if (!nv_open(r)) { nv_close(r); setmsg(msg, msglen, "load: the NV window does not open"); return -1; }
-    bool ok = set_tables(r, c);   // table and marks
+    unsigned un = 0;
+    if (unloaded) *unloaded = 0;
+    if (!nv_open(r)) {
+        nv_close(r);
+        if (unloaded) *unloaded = images_there(f, c, path, 0);
+        setmsg(msg, msglen, "load: the NV window does not open");
+        return -1;
+    }
+    if (!queue_empty(r)) {                                         // what the machine wrote is not to land over the image
+        nv_close(r);
+        if (unloaded) *unloaded = images_there(f, c, path, 0);
+        setmsg(msg, msglen, "load: the machine's writes do not settle");
+        return -1;
+    }
+    bool ok = dev_wr(r, DEV_CTL, 0x21, 0) && set_tables(r, c);   // LOST cleared (only this load's writes count), then table and marks
+    int at = 0;                                                   // the owner the load is at (the window failing there: it and the ones after it did not load)
     for (int o = 0; o < 3 && ok; o++) {
+        at = o;
         if (!c.present(o) || !path[o] || !path[o][0]) continue;
-        void *h = f.open(f.ctx, path[o], false);
-        if (!h) continue;
+        bool there = false;
+        void *h = open_image(f, path[o], &there);
+        if (!h) {
+            if (there) un |= 1u << o;                             // there, and not read: not to be written over
+            continue;
+        }
         const uint64_t fsize = f.size(f.ctx, h);
         uint32_t lba = 0;
         bool stop = fsize == 0, flbad = false;
@@ -304,7 +356,7 @@ int load(const Regs &r, const Files &f, const Cfg &c, const char *const path[3],
                 if (seg == SEG_HEADER) {
                     uint8_t hd[SECTOR];
                     header(c, hd);
-                    if (memcmp(s, hd, 16) != 0) { stop = true; break; }   // nvram.sv: hdr_bad on the first 16 bytes, the owner ends
+                    if (memcmp(s, hd, 16) != 0) { stop = true; un |= 1u << o; break; }   // nvram.sv: hdr_bad on the first 16 bytes, the owner ends
                 } else if (seg == SEG_SRAM) {
                     r.mem_wr(r.ctx, c.sram_addr[o] + sec * SECTOR, s, SECTOR);
                 } else if (seg == SEG_RTC) {
@@ -315,7 +367,7 @@ int load(const Regs &r, const Files &f, const Cfg &c, const char *const path[3],
                     for (int i = 0; i < 16 && ok; i++) ok = dev_wr(r, DEV_S1985, i, s[i]);
                 } else {   // SEG_FLHDR
                     static const uint8_t fh[16] = {'M', 'S', 'X', 'F', 'L', 'A', 'S', 'H', 1};
-                    if (memcmp(s, fh, 16) != 0) { flbad = true; stop = true; break; }
+                    if (memcmp(s, fh, 16) != 0) { flbad = true; stop = true; un |= 1u << o; break; }
                     memcpy(map, s + 16, 16);
                     for (int k = 0; k < 16 && ok; k++) ok = dev_wr(r, DEV_CTL, (o - 1) * 16 + k, map[k]);
                 }
@@ -323,9 +375,19 @@ int load(const Regs &r, const Files &f, const Cfg &c, const char *const path[3],
         }
         f.close(f.ctx, h);
     }
+    if (!ok) un |= images_there(f, c, path, at);
     if (ok) ok = clear_dirty(r, 7);   // loaded: nothing is dirty
+    // LOST (msx_devram.sv): a write of this load reached a device RAM while sram_init was up, which wiped it: the machine's image did not load whole
+    uint8_t lost = 0;
+    if (ok && !dev_rd(r, DEV_CTL, 0x21, lost)) ok = false;
+    if (ok && (lost & 1)) {
+        dev_wr(r, DEV_CTL, 0x21, 0);
+        un |= images_there(f, c, path, 0) & 1u;
+    }
     const bool closed = nv_close(r);
+    if (unloaded) *unloaded = un;
     if (!ok) { setmsg(msg, msglen, "load: the NV window does not answer"); return -1; }
+    if (lost & 1) { setmsg(msg, msglen, "load: a write into the machine's clock / backup RAM was lost (the RAMs were still being filled)"); return -1; }
     if (!closed) { setmsg(msg, msglen, "load: the NV window does not close"); return -1; }
     return 0;
 }
