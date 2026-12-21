@@ -25,7 +25,8 @@ struct Regs { void *ctx; void (*wr)(void *, unsigned off, uint8_t v); uint8_t (*
 void set_ro(const Regs &, int unit, bool ro);
 // STATUS b0: a sector is not yet in the image.
 bool dirty(const Regs &);
-// Calls poll(pctx) (it may be null) and reads STATUS until b0 = 0; true then. After limit_ms by now_ms(pctx) it gives up: false.
+// Reads STATUS; while b0 is set it calls poll(pctx) (null: no call; its result is not used) and reads again. True as soon as b0 = 0 (even at limit 0);
+// false when b0 is still set after limit_ms by now_ms(pctx).
 bool drain(const Regs &, bool (*poll)(void *), void *pctx, uint32_t (*now_ms)(void *), uint32_t limit_ms);
 
 }  // namespace msxdisk
