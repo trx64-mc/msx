@@ -266,6 +266,8 @@ struct World {
         rq.cart_typ[0] = typ[0];
         rq.cart_typ[1] = typ[1];
         rq.mem_limit = 0x2000000;
+        rq.cart_cfg[0] = rq.cart_cfg[1] = msxload::CFG_AUTO;     // memory_upload searches the database
+        rq.guess = false;
         msxload::Sources src{};
         if (mp_kind == 1) {
             if (app_machine_shift) { mp_w.index = (mp_w.index + app_machine_shift) % machine_count(); }
