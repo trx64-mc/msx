@@ -106,9 +106,9 @@ struct Request {
     int bitstream;                             // Bitstream
     uint8_t cart_typ[2];                       // cart_typ_t of the slots A and B (CART_TYP_ROM: the ROM files)
     uint32_t mem_limit;                        // bytes of system memory the load may use, 0 = no limit (memory_upload with sdram_sz 1: 0x2000000)
-    // A ROM cartridge's configuration id used instead of the database search; CFG_AUTO (or a value below 20: not a ROM configuration) = search. The defaults keep memory_upload's behaviour.
-    uint8_t cart_cfg[2] = {CFG_AUTO, CFG_AUTO};
-    bool guess = false;                        // no database hit and more than 64 KiB: guess the mapper from the code; false = ERR_NO_CRC_FOUND as memory_upload
+    // A ROM cartridge's configuration id used instead of the database search. CFG_AUTO, and any value below 20 (not a ROM configuration: so a zeroed Request too), = search.
+    uint8_t cart_cfg[2];
+    bool guess;                                // no database hit and more than 64 KiB: guess the mapper from the code; false = ERR_NO_CRC_FOUND as memory_upload
 };
 struct Sources {
     Pack machine;                              // the machine pack (size 0: none)
@@ -163,11 +163,11 @@ struct Loader {
 };
 
 void init(Loader *l);
-// Walk the packs as memory_upload does, write the bytes into system memory, fill *out. The tables are not in the gateware yet.
+// Walk the packs as memory_upload does, write the bytes into system memory, fill *out (the tables are in *out; write_tables puts them into the loader page).
 void build(Loader *l, const Request &rq, const Sources &src, Result *out);
 // Write every byte of every table of r into the loader page.
 void write_tables(const Bus &bus, const Result &r);
-// The load sequence of 4.2 under B: hold (CTRL b0 and b2), build, write the tables, wait for STATUS b3, clear b2, wait for b3 to fall, invalidate. CTRL b0 stays set: the release is
+// The load sequence of 4.2 under B: hold (CTRL b0 and b2), build, write the tables, wait for STATUS b3, clear b2, wait for b3 to fall, bus.after_reset, invalidate. CTRL b0 stays set: the release is
 // the caller's. Returns the error of the build (ERR_NONE), or ERR_IO when STATUS b3 did not come or go (in `timeout_ms`).
 int load(Loader *l, const Bus &bus, const Request &rq, const Sources &src, Result *out, uint32_t timeout_ms = 2000);
 

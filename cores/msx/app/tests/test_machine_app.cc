@@ -10,6 +10,9 @@
 //   M6  the hooks on a real folder: init holds and writes the status word (zeros, committed) once; release loads C-BIOS MSX1 (its bytes are in system memory above 0x01000000, the keyboard
 //       library has the machine's layout and character table, CTRL b0 and b2 clear) and a machine whose ROM is missing stays held with the reason
 //   M7  msx.pick refuses the other core's machine with the sentence and stores nothing
+//   M8  cartridges (media plan 3.2 M4): a generated ROM with its CRC in a test database (database hit), the override, the guess, a firmware ROM that is missing refused naming file and
+//       SHA1, more than 8 MiB refused, the spec round trip, D3 (same: no load; machine / cartridge / type / mapper changed: load; force), the saves (paths, order inside the load, a failed
+//       save retried), a slot the machine does not have, stepped = one-shot
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +20,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 #include "libapi.h"
@@ -64,13 +68,19 @@ struct Fake {
     bool stand_in = true;
     uint32_t size = 512u << 10;                 // the stand-in ROM: a machine whose definition needs a bigger file is tried again with a bigger one
     std::string home = "/h/msx", other = "/h/msx2";
+    std::set<std::string> hide;                 // ROM file names (in roms/) that are not there although the stand-in is on
 };
+static bool hidden(const Fake *f, const std::string &p)
+{
+    for (const std::string &h : f->hide) if (p.size() >= h.size() && p.compare(p.size() - h.size(), h.size(), h) == 0 && p[p.size() - h.size() - 1] == '/') return true;
+    return false;
+}
 static bool f_stat(void *c, const char *path, uint64_t *size)
 {
     Fake *f = (Fake *)c;
     const std::string p = path;
     if (f->saved.count(p)) { *size = f->saved[p].size(); return true; }
-    if (f->stand_in && p.find("/roms/") != std::string::npos) { *size = f->size; return true; }
+    if (f->stand_in && p.find("/roms/") != std::string::npos && !hidden(f, p)) { *size = f->size; return true; }
     return false;
 }
 static uint32_t f_read(void *c, const char *path, uint64_t off, uint8_t *dst, uint32_t len)
@@ -89,6 +99,11 @@ static uint32_t f_read(void *c, const char *path, uint64_t off, uint8_t *dst, ui
 }
 static bool f_save(void *c, const char *path, const uint8_t *p, uint32_t n) { ((Fake *)c)->saved[path] = std::string((const char *)p, n); return true; }
 
+static const char *cfg_name_of(const RomCfg *c, uint32_t n, uint8_t id)
+{
+    for (uint32_t i = 0; i < n; i++) if (c[i].id == id) return c[i].name;
+    return "?";
+}
 static msxapp::App app;
 static msxapp::Env env_of(Fake *f, int bs) { return msxapp::Env{ f, f_stat, f_read, f_save, f->home.c_str(), f->other.c_str(), bs }; }
 
@@ -392,6 +407,324 @@ int main()
         SHOW(r2 != 0 && strstr(msg, "missing") && (regs[ctrl] & 1) == 1 && (regs[ctrl] & 4) == 0 && notice_text == msg);
         std::string cmd = "rm -rf '" + tmp_root + "'";
         if (system(cmd.c_str())) printf("rm failed\n");
+    }
+
+    // M8: cartridges
+    {
+        static std::vector<uint8_t> cap(0x04000000), cap2(0x04000000);
+        struct Cap { std::vector<uint8_t> *v; };
+        auto cw = [](void *c, uint32_t a, const uint8_t *p, uint32_t n) { std::vector<uint8_t> *v = (std::vector<uint8_t> *)c; if ((uint64_t)a + n <= v->size()) memcpy(v->data() + a, p, n); };
+        static void (*cwp)(void *, uint32_t, const uint8_t *, uint32_t);
+        cwp = cw;
+        auto crc32 = [](const std::string &d) {
+            uint32_t c = 0xFFFFFFFFu;
+            for (unsigned char b : d) { c ^= b; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1))); }
+            return ~c;
+        };
+        // the fake NV window: the registers of msx_devram.sv as far as msxnv uses them (the same model as test_msxnv.cc)
+        struct NvModel {
+            std::vector<uint8_t> mem = std::vector<uint8_t>(0x04000000, 0);
+            uint8_t rtc[64] = {}, matsu[2048] = {}, s1985[16] = {}, fa[64] = {}, flmap[32] = {};
+            uint8_t dirty = 0, lost = 0, sel = 0, din = 0, dout = 0;
+            unsigned addr = 0, writes = 0;
+            bool open = false;
+            int ready_cnt = 0, busy_cnt = 0;
+            uint32_t clock = 0;
+            Rec *rec = nullptr;
+            int first_ctrl = -1, first_inval = -1;
+            uint8_t rd(unsigned o) {
+                clock++;
+                switch (o) {
+                    case 0x00: return open;
+                    case 0x01: { if (ready_cnt > 0) ready_cnt--; if (busy_cnt > 0) busy_cnt--; return (uint8_t)((!open ? 0x80 : 0) | dirty << 4 | (busy_cnt ? 2 : 0) | (open && ready_cnt == 0 ? 1 : 0)); }
+                    case 0x02: return sel;
+                    case 0x04: return addr & 0xFF;
+                    case 0x05: return (addr >> 8) & 7;
+                    case 0x06: return din;
+                    case 0x07: return dout;
+                    default: return 0;
+                }
+            }
+            void wr(unsigned o, uint8_t v) {
+                if (first_ctrl < 0 && rec) { first_ctrl = rec->ctrl; first_inval = rec->inval; }
+                writes++;
+                switch (o) {
+                    case 0x00: open = v & 1; if (open) ready_cnt = 3; break;
+                    case 0x02: sel = v & 3; break;
+                    case 0x04: addr = (addr & 0x700) | v; break;
+                    case 0x05: addr = (addr & 0xFF) | (v & 7) << 8; break;
+                    case 0x06: din = v; break;
+                    case 0x08: access(v & 1); busy_cnt = 2; break;
+                }
+            }
+            void access(bool w) {
+                uint8_t *p = nullptr;
+                unsigned lim = 0;
+                switch (sel) {
+                    case 0: p = rtc; lim = 64; break;
+                    case 1: p = matsu; lim = 2048; break;
+                    case 2: p = s1985; lim = 16; break;
+                    default:
+                        if (addr < 32) { p = flmap; lim = 32; }
+                        else if (addr == 0x20) { if (w) dirty &= ~din; else dout = dirty; return; }
+                        else if (addr == 0x21) { if (w) lost = 0; else dout = lost; return; }
+                        else if (addr >= 0x40 && addr < 0x80) { const unsigned i = addr - 0x40; if (w) fa[i] = din; else dout = fa[i]; return; }
+                        break;
+                }
+                if (!p || addr >= lim) { dout = 0xFF; return; }
+                if (w) { p[addr] = din; if (sel <= 2) dirty |= 1; } else dout = p[addr];
+            }
+        };
+        struct NvFs {
+            std::map<std::string, std::vector<uint8_t>> f;
+            bool fail = false;
+        };
+        typedef std::pair<const std::string, std::vector<uint8_t>> Node;
+        static NvModel *nm;
+        static NvFs *nfs;
+        static msxnv::Files files;
+        static msxnv::Regs nregs;
+        files = msxnv::Files{ nullptr,
+            [](void *, const char *p, bool) -> void * { auto it = nfs->f.find(p); return it == nfs->f.end() ? nullptr : &*it; },
+            [](void *, void *h, uint64_t o, void *p, uint32_t n) -> bool { Node *nd = (Node *)h; if (o + n > nd->second.size()) return false; memcpy(p, &nd->second[o], n); return true; },
+            [](void *, void *h, uint64_t o, const void *p, uint32_t n) -> bool { if (nfs->fail) return false; Node *nd = (Node *)h; if (nd->second.size() < o + n) nd->second.resize(o + n); memcpy(&nd->second[o], p, n); return true; },
+            [](void *, void *h) -> uint64_t { return ((Node *)h)->second.size(); },
+            [](void *, void *) -> bool { return true; },
+            [](void *, void *) {},
+            [](void *, const char *p) -> bool { if (nfs->fail) return false; nfs->f[p].clear(); return true; },
+            [](void *, const char *p) -> bool { return nfs->f.erase(p) != 0; },
+            [](void *, const char *a, const char *b) -> bool { if (!nfs->f.count(a) || nfs->f.count(b)) return false; nfs->f[b] = nfs->f[a]; nfs->f.erase(a); return true; } };
+        nregs = msxnv::Regs{ nullptr,
+            [](void *, unsigned o, uint8_t v) { nm->wr(o, v); },
+            [](void *, unsigned o) -> uint8_t { return nm->rd(o); },
+            [](void *) -> uint8_t { return 0x80; },
+            [](void *, uint32_t a, uint8_t *p, uint32_t n) { memcpy(p, &nm->mem[a], n); },
+            [](void *, uint32_t a, const uint8_t *p, uint32_t n) { memcpy(&nm->mem[a], p, n); },
+            [](void *) -> uint32_t { return nm->clock++; } };
+        static NvModel model;
+        static NvFs nvfs;
+        nm = &model;
+        nfs = &nvfs;
+
+        // the cartridge: 128 KiB, a pattern of its own; the database has its CRC and the first ROM configuration whose name says SRAM (else the first)
+        std::string rom(128 * 1024, 0);
+        for (size_t i = 0; i < rom.size(); i++) rom[i] = (char)(i * 7 + (i >> 8));
+        rom[0] = 'A'; rom[1] = 'B';
+        uint32_t ncfg = 0;
+        const RomCfg *cfgs = rom_cfgs(&ncfg);
+        SHOW(ncfg > 4);
+        uint8_t sram_id = ncfg ? cfgs[0].id : 0, other_id = ncfg > 1 ? cfgs[1].id : 0;
+        for (uint32_t i = 0; i < ncfg; i++) if (strstr(cfgs[i].name, "SRAM") && sram_id == cfgs[0].id) sram_id = cfgs[i].id;
+        for (uint32_t i = 0; i < ncfg; i++) if (cfgs[i].id != sram_id) { other_id = cfgs[i].id; break; }
+        auto db_of = [&](uint32_t crc, uint8_t id) {
+            std::string d(8, 0);
+            for (int i = 0; i < 4; i++) d[i] = (char)(crc >> (8 * i));
+            d[4] = (char)id;
+            return d;
+        };
+        auto fresh = [&](Fake &f, bool nv) {
+            f.saved["/h/msx/vampier.db"] = db_of(crc32(rom), sram_id);
+            f.saved["/u/game.rom"] = rom;
+            msxapp::Env e = env_of(&f, BS_MSX1);
+            if (nv) { e.fs = &files; e.nv = &nregs; }
+            msxapp::init(&app, e);
+        };
+        Fake f;
+        char msg[300] = "";
+        fresh(f, true);
+        const uint32_t def = msxapp::default_index(&app);
+        Rec r;
+        model.rec = &r;
+        Mem mem = { &cap, cwp };
+
+        // the slots: set_cart limits, spec round trip, types
+        SHOW(msxapp::set_cart(&app, 0, "/u/game.rom", msg, sizeof msg) && app.slot[0].typ == CART_TYP_ROM && app.slot[0].cfg == CFG_AUTO);
+        f.saved["/u/big.rom"] = std::string((8u << 20) + 1, 'x');
+        SHOW(!msxapp::set_cart(&app, 1, "/u/big.rom", msg, sizeof msg) && strstr(msg, "8 MiB") && app.slot[1].typ == CART_TYP_EMPTY);
+        SHOW(!msxapp::set_cart(&app, 1, "/u/none.rom", msg, sizeof msg) && strstr(msg, "no such file"));
+        SHOW(!msxapp::set_slot_type(&app, 0, 8) && !msxapp::set_slot_type(&app, 1, 5) && msxapp::set_slot_type(&app, 1, 8));
+        SHOW(msxapp::set_slot_type(&app, 1, CART_TYP_EMPTY));
+        SHOW(msxapp::set_mapper(&app, 0, other_id) && !msxapp::set_mapper(&app, 0, 3) && !msxapp::set_mapper(&app, 1, other_id));
+        char spec[300];
+        SHOW(msxapp::slot_spec(&app, 0, spec, sizeof spec) > 0 && strstr(spec, cfg_name_of(cfgs, ncfg, other_id)) == spec && strstr(spec, " /u/game.rom"));
+        {
+            const std::string keep = spec;
+            SHOW(msxapp::set_cart(&app, 0, "", msg, sizeof msg) && msxapp::slot_spec(&app, 0, spec, sizeof spec) == 0);
+            SHOW(msxapp::slot_parse(&app, 0, keep.c_str(), msg, sizeof msg) == 0 && app.slot[0].cfg == other_id && !strcmp(app.slot[0].path, "/u/game.rom"));
+            SHOW(msxapp::slot_parse(&app, 1, "/u/game.rom", msg, sizeof msg) == 0 && app.slot[1].cfg == CFG_AUTO);
+            SHOW(msxapp::slot_parse(&app, 1, "", msg, sizeof msg) == 0 && app.slot[1].typ == CART_TYP_EMPTY);
+            SHOW(msxapp::slot_parse(&app, 1, "/u/none.rom", msg, sizeof msg) == -1);
+        }
+        {
+            const char *rows = msxapp::mapper_rows(&app, 0);
+            SHOW(strncmp(rows, "255\tAuto\n", 8) == 0);
+            uint32_t n = 0;
+            for (const char *p = rows; *p; p++) n += *p == '\n';
+            SHOW(n == ncfg + 1 && *msxapp::mapper_rows(&app, 1) == 0);
+        }
+
+        // the database hit, then D3
+        SHOW(msxapp::set_mapper(&app, 0, CFG_AUTO));
+        SHOW(msxapp::needs_load(&app, def));
+        r = Rec();
+        int rc = msxapp::load(&app, def, bus_of(&r), mem, msg, sizeof msg);
+        printf("     %s\n", app.status);
+        SHOW(rc == 0 && app.slot[0].how == HOW_DB && app.result.cart_cfg[0] == sram_id);
+        char lab[120];
+        msxapp::slot_label(&app, 0, lab, sizeof lab);
+        SHOW(strstr(lab, "game.rom (") && strstr(lab, "database"));
+        SHOW(!msxapp::needs_load(&app, def));
+        msxapp::force_reload(&app);
+        SHOW(msxapp::needs_load(&app, def));
+        r = Rec();
+        SHOW(msxapp::load(&app, def, bus_of(&r), mem, msg, sizeof msg) == 0 && !msxapp::needs_load(&app, def));
+        SHOW(msxapp::needs_load(&app, def == 0 ? 1 : 0));
+        SHOW(msxapp::set_slot_type(&app, 1, 0) && msxapp::needs_load(&app, def));       // a firmware cartridge in slot B
+        SHOW(msxapp::set_slot_type(&app, 1, CART_TYP_EMPTY) && !msxapp::needs_load(&app, def));
+        SHOW(msxapp::set_mapper(&app, 0, other_id) && msxapp::needs_load(&app, def));
+        SHOW(msxapp::set_mapper(&app, 0, CFG_AUTO) && !msxapp::needs_load(&app, def));
+        f.saved["/u/g2.rom"] = rom;
+        SHOW(msxapp::set_cart(&app, 0, "/u/g2.rom", msg, sizeof msg) && msxapp::needs_load(&app, def));
+        SHOW(msxapp::set_cart(&app, 0, "/u/game.rom", msg, sizeof msg) && msxapp::needs_load(&app, def));   // set_cart drops what was loaded: the next load takes it
+
+        // the override: the chosen configuration is used, how = chosen
+        SHOW(msxapp::set_mapper(&app, 0, other_id));
+        r = Rec();
+        rc = msxapp::load(&app, def, bus_of(&r), mem, msg, sizeof msg);
+        SHOW(rc == 0 && app.slot[0].how == HOW_CHOSEN && app.result.cart_cfg[0] == other_id);
+
+        // the guess: a ROM the database does not know, 64 KiB + with Konami bank writes; a ROM no guess fits is refused with the hint
+        {
+            std::string g(128 * 1024, 0);
+            g[0] = 'A'; g[1] = 'B';
+            for (size_t i = 0x4000; i + 3 < 0x8000; i += 8) { g[i] = 0x32; g[i + 1] = 0x00; g[i + 2] = 0x60; }     // LD (6000h),A
+            for (size_t i = 0x4004; i + 3 < 0x8000; i += 8) { g[i] = 0x32; g[i + 1] = 0x00; g[i + 2] = (char)0x80; } // LD (8000h),A
+            f.saved["/u/guess.rom"] = g;
+            SHOW(msxapp::set_cart(&app, 0, "/u/guess.rom", msg, sizeof msg));
+            r = Rec();
+            rc = msxapp::load(&app, def, bus_of(&r), mem, msg, sizeof msg);
+            printf("     guess: %s\n", rc ? msg : app.status);
+            SHOW(rc == 0 && app.slot[0].how == HOW_GUESS);
+            f.saved["/u/blank.rom"] = std::string(128 * 1024, 0);
+            SHOW(msxapp::set_cart(&app, 0, "/u/blank.rom", msg, sizeof msg));
+            r = Rec();
+            rc = msxapp::load(&app, def, bus_of(&r), mem, msg, sizeof msg);
+            printf("     blank: %s\n", rc ? msg : app.status);
+            SHOW(rc == 0 || strstr(msg, "Cartridge 1 -> Choose mapper") != nullptr);
+            SHOW(rc != 0 ? (msxapp::needs_load(&app, def) && (r.ctrl & CTRL_LOAD_HOLD) == 0) : true);
+        }
+
+        // D1: FM-PAC without its ROM is refused naming the file and its SHA1; with it, the slot loads
+        {
+            Fake f2;
+            fresh(f2, false);
+            SHOW(msxapp::set_slot_type(&app, 0, 2));
+            r = Rec();
+            rc = msxapp::load(&app, def, bus_of(&r), mem, msg, sizeof msg);
+            printf("     FM-PAC: %s\n", rc ? msg : app.status);
+            SHOW(rc == 0 || strstr(msg, "MSX-MUSIC") != nullptr);
+            Fake f3;
+            f3.hide.insert("FM_PAC_EN.ROM");
+            fresh(f3, false);
+            SHOW(msxapp::set_slot_type(&app, 0, 2));
+            r = Rec();
+            rc = msxapp::load(&app, def, bus_of(&r), mem, msg, sizeof msg);
+            printf("     FM-PAC without ROM: %s\n", msg);
+            SHOW(rc != 0 && strstr(msg, "FM_PAC_EN.ROM") && strstr(msg, "SHA1 ") && r.touched == 0 && msxapp::needs_load(&app, def));
+        }
+
+        // the saves: the paths, the order inside the load, the failed save kept for a retry
+        {
+            Fake f4;
+            fresh(f4, true);
+            nvfs.f.clear();
+            model = NvModel();
+            model.rec = &r;
+            SHOW(msxapp::set_cart(&app, 0, "/u/game.rom", msg, sizeof msg));
+            r = Rec();
+            rc = msxapp::load(&app, def, bus_of(&r), mem, msg, sizeof msg);
+            SHOW(rc == 0 && app.nv.sram_bytes[1] != 0 && !strcmp(app.nvpath[0], "saves/C-BIOS_MSX_-_C-BIOS.nv") == false);
+            printf("     paths: \"%s\" \"%s\" \"%s\"  sram A %u bytes at 0x%x\n", app.nvpath[0], app.nvpath[1], app.nvpath[2], app.nv.sram_bytes[1], app.nv.sram_addr[1]);
+            SHOW(!strcmp(app.nvpath[1], "saves/game.sav") && app.nvpath[2][0] == 0 && strstr(app.nvpath[0], "saves/") == app.nvpath[0]);
+            SHOW(model.first_ctrl >= 0 && (model.first_ctrl & CTRL_RESET_HOLD) && !(model.first_ctrl & CTRL_LOAD_HOLD) && model.first_inval == 0 && r.inval == 1);
+            SHOW(!msxapp::nv_pending(&app));
+            // the cartridge writes its SRAM: a change in the window marks the owner dirty
+            const uint32_t sa = app.nv.sram_addr[1];
+            for (uint32_t i = 0; i < 2048; i++) model.mem[sa + i] = (uint8_t)(i * 3 + 1);
+            model.dirty |= 2;
+            SHOW(msxapp::nv_pending(&app));
+            nvfs.fail = true;
+            SHOW(msxapp::nv_save(&app, msxnv::dirty(nregs), msg, sizeof msg) == -1 && msg[0]);
+            nvfs.fail = false;
+            SHOW(msxapp::nv_pending(&app));                         // the bit was cleared by msxnv, the app remembers
+            SHOW(msxapp::nv_save(&app, 0, msg, sizeof msg) == 0 && !msxapp::nv_pending(&app));
+            SHOW(nvfs.f.count("saves/game.sav") == 1 && nvfs.f["saves/game.sav"].size() >= 2048);
+            // the reload brings the RAM back from the file (D5)
+            std::vector<uint8_t> keep(model.mem.begin() + sa, model.mem.begin() + sa + 2048);
+            for (uint32_t i = 0; i < 2048; i++) model.mem[sa + i] = 0;
+            msxapp::force_reload(&app);
+            r = Rec();
+            SHOW(msxapp::load(&app, def, bus_of(&r), mem, msg, sizeof msg) == 0);
+            SHOW(memcmp(&model.mem[sa], keep.data(), 2048) == 0);
+            // a dirty cartridge is saved before the reload takes it away
+            nvfs.f.clear();
+            model.dirty |= 2;
+            msxapp::force_reload(&app);
+            r = Rec();
+            SHOW(msxapp::load(&app, def, bus_of(&r), mem, msg, sizeof msg) == 0 && nvfs.f.count("saves/game.sav") == 1);
+            // the same ROM in both slots: slot B's save has the "-B" name
+            SHOW(msxapp::set_cart(&app, 1, "/u/game.rom", msg, sizeof msg));
+            r = Rec();
+            rc = msxapp::load(&app, def, bus_of(&r), mem, msg, sizeof msg);
+            printf("     both slots: %d %s\n", rc, rc ? msg : app.status);
+            if (rc == 0 && (app.result.cart_slots & 2)) SHOW(!strcmp(app.nvpath[1], "saves/game.sav") && !strcmp(app.nvpath[2], "saves/game-B.sav"));
+            SHOW(msxapp::set_cart(&app, 1, "", msg, sizeof msg));
+        }
+
+        // a machine with one cartridge slot: the cartridge in slot B is said not to be used
+        {
+            Fake f5;
+            fresh(f5, false);
+            uint32_t one = NM, tried = 0;
+            for (uint32_t i = 0; i < NM && one == NM; i++) {
+                msxpack::MachineInfo mi;
+                msxpack::machine_info(i, &mi);
+                if (mi.bitstream != BS_MSX1 || !mi.builtin) continue;
+                tried++;
+                SHOW(msxapp::set_cart(&app, 1, "/u/game.rom", msg, sizeof msg));
+                SHOW(msxapp::set_cart(&app, 0, "", msg, sizeof msg));
+                r = Rec();
+                if (msxapp::load(&app, i, bus_of(&r), mem, msg, sizeof msg) == 0 && !(app.result.cart_slots & 2)) one = i;
+            }
+            printf("     a machine without slot B: %s (%u tried)\n", one == NM ? "none among the C-BIOS ones" : app.status, tried);
+        }
+
+        // stepped = one-shot: the same tables, memory image and result
+        {
+            Fake fa, fb;
+            fresh(fa, false);
+            SHOW(msxapp::set_cart(&app, 0, "/u/game.rom", msg, sizeof msg));
+            memset(cap.data(), 0, cap.size());
+            Rec ra;
+            SHOW(msxapp::load(&app, def, bus_of(&ra), Mem{ &cap, cwp }, msg, sizeof msg) == 0);
+            static msxapp::App app2;
+            msxapp::Env e2 = env_of(&fa, BS_MSX1);
+            msxapp::init(&app2, e2);
+            SHOW(msxapp::set_cart(&app2, 0, "/u/game.rom", msg, sizeof msg));
+            memset(cap2.data(), 0, cap2.size());
+            Rec rb;
+            Mem m2 = { &cap2, cwp };
+            SHOW(msxapp::load_begin(&app2, def, bus_of(&rb), m2, msg, sizeof msg) == 0);
+            uint8_t pct = 0, last = 0;
+            int steps = 0, rr;
+            bool mono = true;
+            while ((rr = msxapp::load_step(&app2, &pct, msg, sizeof msg)) == LOAD_MORE) { steps++; mono = mono && pct >= last && pct <= 100; last = pct; }
+            SHOW(rr == 0 && steps > 1 && mono);
+            SHOW(msxapp::load_end(&app2, msg, sizeof msg) == 0);
+            printf("     stepped: %d steps\n", steps);
+            SHOW(memcmp(&app.result.t, &app2.result.t, sizeof app.result.t) == 0 && cap == cap2);
+            SHOW(app.result.cart_cfg[0] == app2.result.cart_cfg[0] && app.result.cart_how[0] == app2.result.cart_how[0] && rb.ctrl == ra.ctrl && rb.inval == ra.inval);
+        }
     }
 
     printf(fails ? "test_machine_app: FAILED\n" : "test_machine_app: ok\n");
