@@ -1087,7 +1087,7 @@ const char *error_text(int err)
     case ERR_MISSING_SOURCE: return "the machine needs a device this core does not have";
     case ERR_NO_CRC_DB: return "the ROM needs a mapper: vampier.db is missing";
     case ERR_NO_CRC_FOUND: return "the ROM is not in vampier.db: its mapper is not known";
-    case ERR_NO_MEMORY: return "not enough system memory";
+    case ERR_NO_MEMORY: return "the machine and the cartridges need more memory than the core has: use a smaller ROM";
     case ERR_FDC_PRESENT: return "the machine has a disk controller already";
     case ERR_ROM_TOO_BIG: return "the ROM is too big";
     case ERR_IO: return "a file could not be read";
