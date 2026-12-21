@@ -12,7 +12,7 @@ and the shared files (9.3), section 12 with the searches behind each request. **
 fpga-gateware skill §1a): 0, 3.4, 3.6, 6.1, 7, 8, 9 (9.1 milestone 1 and the turns, 9.3 who writes what).
 **Evidence:** file:line of code read. Upstream paths are MSX_MiSTer `0aac8a51d36db9fb8ea3cf8cafa68131946982bb` (`rtl/...`, `tools/...`,
 `MSX.sv` at its root), host paths this fork's (`blocks/host/...`, `tools/...`, `ci/...`), SDK paths the pinned 0.6.6 (`sdk.pin`, `source_commit`
-`5e6bd9df`; `.sdk/trx64-sdk-0.6.6/...`). The sections cited from 0.6.5 (4.14.8, 4.15.7, 4.15.11, 4.15.15) read the same in 0.6.6.
+`5e6bd9df`; `.sdk/trx64-sdk-0.6.6/...`). The sections cited from 0.6.5 (4.14.8, 4.15.7, 4.15.11, 4.15.15) read the same in 0.6.6. The pin is 0.7.0 since 2026-12-21 (`trx64-mc/sdk-foundation`; the SDK paths cited here were read in 0.6.6).
 The step-1 Vivado entry `bit-msx-47b268e228b57685` (`reports.tar.gz`) was read for the measured baseline. Comments are not evidence;
 section 11 lists those found wrong.
 
