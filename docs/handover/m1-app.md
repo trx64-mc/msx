@@ -13,11 +13,18 @@
 - Progress line in msx.md (integrator's file).
 - No gateware change needed.
 
+## Media work (2026-12-21, `docs/handover/media-plan.md`, `docs/handover/media-integration.md`)
+The lines below that said "cartridges empty", "disk, saves later" are superseded: packages M1-M5 are merged into `m1`. `.rom/.mx1/.mx2` into slot 1 / 2 as a job with progress
+(`msx.cart_insert`), mapper by `vampier.db` CRC32 / header / guess / "Choose mapper", the slot types of the settings "Slot 1" / "Slot 2" (a firmware cartridge whose ROM is
+missing is refused naming file and SHA1), saves (`msxnv`: `saves/<ROM>.sav`, `saves/<machine>.nv`, FM-PAC / GM2), Reset without reload unless something changed (D3),
+`.dsk` in drives A / B through the base's `[sector_media]` (read-only bit, write protect, blank disks, a drive the machine lacks is said), the `[mount]` slots "Cart 1/2",
+the library poll `msx.poll` that runs the base's `media.poll` (the USB keyboard's events and the disk mailbox). Untried on the board.
+
 ## First-cut / later packages
-- Firmware pack region by keyboard (JIS -> JP); a firmware pack that cannot be written is simply not offered (WP11 says why). Cartridges A/B are `CART_TYP_EMPTY`.
+- Firmware pack region by keyboard (JIS -> JP); a firmware pack that cannot be written is not offered, and a slot type that needs it says so (media work).
 - SHA1 index / "SHA1 differs" / Scan ROM folder: WP9b (`Io::find` already gets the SHA1). No per-row "ROMs found" in the list.
-- Load runs inside the release hook with no progress display (an SD read of ~1 MB is seconds).
-- Held-mode PC layouts [87:90] (WP-R3): not done. Disk, saves, tape, mouse/joystick settings: R4/R2/WP13/WP16.
+- A load from the release hook (start, Reset after a change, a restored cartridge) runs in one call with no progress display; an insert from the browser is a job with progress (media work).
+- Held-mode PC layouts [87:90] (WP-R3): not done. Tape, mouse/joystick settings: WP13/WP16 (disk and saves: media work).
 - STATUS bit 0 of the word comes from CTRL b0; only the kana bits are ever set besides.
 
 ## Alex's decisions

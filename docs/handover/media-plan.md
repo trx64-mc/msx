@@ -1,5 +1,7 @@
 # Media plan: `.rom` cartridges and `.dsk` disks in both MSX cores (Architect, 2026-12-21)
 
+**State 2026-12-21:** M1-M5 merged into `m1`, G (`cores/msx2`) and D done, section 7 fixed; not yet built or tried on the board. `docs/handover/media-integration.md`.
+
 Goal (Alex, 2026-12-21): "Bau mal die fehlenden Teile bitte ein auch. Also .rom und .dsk Support in der App." Done means: on the board, in `msx` and
 `msx2`, a user picks a `.rom` or a `.dsk` in the browser and the game runs, with its saves (cartridge SRAM / flash, machine NV, disk write-back,
 write protect), for every cartridge and disk type the cores support. Branch `m1` (b56f334), SDK 0.7.0. Everything below is read from the code; where

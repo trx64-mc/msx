@@ -13,6 +13,8 @@
 //   M8  cartridges (media plan 3.2 M4): a generated ROM with its CRC in a test database (database hit), the override, the guess, a firmware ROM that is missing refused naming file and
 //       SHA1, more than 8 MiB refused, the spec round trip, D3 (same: no load; machine / cartridge / type / mapper changed: load; force), the saves (paths, order inside the load, a failed
 //       save retried), a slot the machine does not have, stepped = one-shot
+//   M9  the drives of the loaded machine (msxapp::drives = msx_config.fdd[1:0]): known after every good load of the 252 and not 0 exactly when the machine has a controller, never drive B
+//       alone; C-BIOS has none and says "set Slot 1 to FDC", Slot 1 = FDC gives it drive A, a one-drive machine lacks drive B; nothing is known before a load or after a failed one
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -182,6 +184,8 @@ int main()
 
     // M1, M2
     uint32_t own[3] = { 0, 0, 0 }, tc[3] = { 0, 0, 0 }, refused_in_other = 0, bad = 0, wrong_gen = 0;
+    uint32_t drv[3][4] = {};                    // M9: machines of each bitstream by their drive mask (msxapp::drives)
+    uint32_t one_drive[3] = { NM, NM, NM }, two_drives[3] = { NM, NM, NM };
     for (int bs = BS_MSX1; bs <= BS_MSX2; bs++) {
         Fake f;
         msxapp::init(&app, env_of(&f, bs));
@@ -208,6 +212,15 @@ int main()
                     tc[bs] += tcd;
                     if (tcd && bs == BS_MSX1) { bad++; printf("  machine %u of msx1 has a TC8566AF\n", i); }
                 }
+                // M9: the drive mask is there after a good load, and it is not 0 exactly when the machine has a controller at the one FDC position (msxload.cc fdc_pos)
+                const int d = msxapp::drives(&app);
+                const bool fdc = app.result.t.dev[id::DEV_WD2793][0].enable || app.result.t.dev[id::DEV_TC8566AF][0].enable;
+                if (rc == 0 && (d < 0 || (d != 0) != fdc)) { bad++; printf("  machine %u (%s): drives %d, controller %d\n", i, mi.id, d, fdc); }
+                if (rc == 0 && d >= 0) {
+                    drv[bs][d]++;
+                    if (d == 1 && one_drive[bs] == NM) one_drive[bs] = i;
+                    if (d == 3 && two_drives[bs] == NM) two_drives[bs] = i;
+                }
             } else {
                 const bool ok = rc != 0 && strstr(msg, "runs in the core") != nullptr && r.touched == 0;
                 if (!ok) { bad++; printf("  machine %u of the other core: rc %d \"%s\" touched %d\n", i, rc, msg, r.touched); }
@@ -218,6 +231,8 @@ int main()
     SHOW(bad == 0 && wrong_gen == 0);
     SHOW(own[1] == 131 && own[2] == 121 && refused_in_other == 131 + 121);
     printf("     machines with a TC8566AF copy: msx1 %u, msx2 %u (the two bitstreams' device copies differ in that device only)\n", tc[1], tc[2]);
+    printf("     drives (none / A only / B only / A and B): msx1 %u %u %u %u, msx2 %u %u %u %u\n", drv[1][0], drv[1][1], drv[1][2], drv[1][3], drv[2][0], drv[2][1], drv[2][2], drv[2][3]);
+    SHOW(drv[1][2] == 0 && drv[2][2] == 0 && drv[1][0] + drv[1][1] + drv[1][3] == 131 && drv[2][0] + drv[2][1] + drv[2][3] == 121);
 
     // keyboards: a machine with a keyboard layout hands the library its character table
     {
@@ -369,9 +384,14 @@ int main()
         if (bf) fclose(bf);
         SHOW(got == 32768 && contains(ddr, 0x01000000, 0x01000000 + 0x01000000, bios.data() + 0x4000, 64));   // the BIOS's second half is in system memory
         SHOW(kbd_released == 1 && kbd_layout != -1);
-        SHOW(rec.nstates == 4);
         const char *st = nullptr;
-        for (int i = 0; i < rec.nstates; i++) if (!strcmp(rec.states[i].name, "msx.status")) st = rec.states[i].get(nullptr);
+        bool has_machine = false, has_machines = false;
+        for (int i = 0; i < rec.nstates; i++) {                                // by name: test_msx.cc L1 owns the whole list
+            if (!strcmp(rec.states[i].name, "msx.status")) st = rec.states[i].get(nullptr);
+            has_machine = has_machine || !strcmp(rec.states[i].name, "msx.machine");
+            has_machines = has_machines || !strcmp(rec.states[i].name, "msx.machines");
+        }
+        SHOW(has_machine && has_machines);
         SHOW(st && strstr(st, "Loaded C-BIOS"));
 
         // a machine whose ROM is not there: stays held with the reason (M7: the pick of the other core's machine says so and stores nothing)
@@ -726,6 +746,62 @@ int main()
             SHOW(memcmp(&app.result.t, &app2.result.t, sizeof app.result.t) == 0 && cap == cap2);
             SHOW(app.result.cart_cfg[0] == app2.result.cart_cfg[0] && app.result.cart_how[0] == app2.result.cart_how[0] && rb.ctrl == ra.ctrl && rb.inval == ra.inval);
         }
+    }
+
+    // M9: the drives of the loaded machine (msx.cc names a disk in a drive the machine does not have: drive_note, drive_status_note)
+    {
+        Fake f;
+        msxapp::init(&app, env_of(&f, BS_MSX1));
+        const uint32_t def = msxapp::default_index(&app);
+        char msg[240] = "", t[160] = "x";
+        auto load_any = [&](uint32_t ix, Rec &r) {
+            int rc = 1;
+            for (f.size = 512u << 10; f.size <= (2u << 20); f.size *= 2) {
+                r = Rec();
+                rc = msxapp::load(&app, ix, bus_of(&r), Mem{ &r, m_write }, msg, sizeof msg);
+                if (rc == 0 || !strstr(msg, "its definition needs")) break;
+            }
+            return rc;
+        };
+        Rec r;
+        SHOW(msxapp::drives(&app) == -1 && !msxapp::drive_missing(&app, 0, t, sizeof t) && t[0] == 0);       // nothing loaded: nothing known, nothing said
+        SHOW(load_any(def, r) == 0 && msxapp::drives(&app) == 0);
+        SHOW(msxapp::drive_missing(&app, 0, t, sizeof t) && strstr(t, "no disk drive") && strstr(t, "set Slot 1 to FDC"));
+        printf("     C-BIOS, drive A: \"%s\"\n", t);
+        SHOW(msxapp::drive_missing(&app, 1, t, sizeof t) && strstr(t, "no disk drive"));
+        // Slot 1 = FDC gives the machine its drive
+        SHOW(msxapp::set_slot_type(&app, 0, 5));
+        int rc = load_any(def, r);
+        printf("     C-BIOS + FDC cartridge: %s, drives %d\n", rc ? msg : app.status, msxapp::drives(&app));
+        SHOW(rc == 0 && (msxapp::drives(&app) & 1) && !msxapp::drive_missing(&app, 0, t, sizeof t) && t[0] == 0);
+        SHOW(msxapp::set_slot_type(&app, 0, CART_TYP_EMPTY));
+        // a machine with drive A only: drive B is said to be missing, drive A is not; one with both: neither
+        for (int bs = BS_MSX1; bs <= BS_MSX2; bs++) {
+            msxapp::init(&app, env_of(&f, bs));
+            if (one_drive[bs] < NM) {
+                SHOW(load_any(one_drive[bs], r) == 0 && msxapp::drives(&app) == 1 && !msxapp::drive_missing(&app, 0, t, sizeof t));
+                SHOW(msxapp::drive_missing(&app, 1, t, sizeof t) && !strcmp(t, "The machine has only drive A"));
+            }
+            if (two_drives[bs] < NM) {
+                SHOW(load_any(two_drives[bs], r) == 0 && msxapp::drives(&app) == 3);
+                SHOW(!msxapp::drive_missing(&app, 0, t, sizeof t) && !msxapp::drive_missing(&app, 1, t, sizeof t));
+            }
+        }
+        // the note goes after the status of the load
+        msxapp::init(&app, env_of(&f, BS_MSX1));
+        SHOW(load_any(def, r) == 0);
+        const std::string before = app.status;
+        msxapp::status_note(&app, "drive A: x.dsk is not read");
+        SHOW(std::string(app.status) == before + "; drive A: x.dsk is not read");
+        // a load that fails leaves nothing known (the FDC cartridge's ROM is not there: refused before the machine is touched)
+        Fake g;
+        g.hide.insert("VY0010.ROM");
+        msxapp::init(&app, env_of(&g, BS_MSX1));
+        r = Rec();
+        SHOW(msxapp::load(&app, def, bus_of(&r), Mem{ &r, m_write }, msg, sizeof msg) == 0 && msxapp::drives(&app) == 0);
+        SHOW(msxapp::set_slot_type(&app, 0, 5));
+        r = Rec();
+        SHOW(msxapp::load(&app, def, bus_of(&r), Mem{ &r, m_write }, msg, sizeof msg) != 0 && strstr(msg, "VY0010.ROM") && msxapp::drives(&app) == -1);
     }
 
     printf(fails ? "test_machine_app: FAILED\n" : "test_machine_app: ok\n");

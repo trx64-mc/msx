@@ -24,6 +24,8 @@ const uint32_t DDR3_FW_PACK = 0x0800000, DDR3_DB = 0x1600000, DDR3_ROM_A = 0x200
 const uint32_t ROM_MAX = 0x1000000;
 const uint32_t PACK_FORMAT = 0;
 const uint8_t FW_PLAIN_0000 = 20, FW_PLAIN_4000 = 21, FW_PLAIN_8000 = 22;
+const uint8_t FW_ASCII8 = 50, FW_ASCII16 = 51, FW_KONAMI = 52, FW_KONAMISCC = 56;        // cart_device.json
+const uint8_t FW_ROM_CFG_MIN = 20;                                                        // the ids below are the firmware cartridges, not ROM mappers
 const uint32_t MASK28 = 0x0FFFFFFF, MASK27 = 0x07FFFFFF;
 
 // the copies of a device type that the build has (MSX::dev_slots of msx_package.sv): bit k = io_device[type][k] has hardware
@@ -68,10 +70,31 @@ struct Walk {
     Loader *L;
     const Request *rq;
     const Sources *src;
-    Result *out;
+    Request rq_c;                // load_begin keeps its own copy of the request and the sources
+    Sources src_c;
     bool io_err;                 // a source could not be read
     bool buf_err;
     uint32_t ram_end;
+    // the load in steps
+    enum Phase { PH_IDLE, PH_WALK, PH_FLUSH, PH_DONE, PH_FAILED };
+    Phase phase;
+    int err;                     // the error of the load once it is over
+    uint32_t steps;
+    uint32_t budget, spent;      // bytes this load_step may put into memory (0 = no limit), and has put
+    bool yielded;                // the step stopped inside a fill: run it again
+    bool fill_resume;
+    uint32_t fill_written, fill_crc;
+    uint32_t expected, filebytes;      // progress: bytes that come out of files (and the copies of the firmware pack), of those the walk has found
+    uint8_t pct_last;
+    // what the walk learns about the cartridges
+    uint8_t cart_cfg[2], cart_how[2], cart_slots;
+    // the code of a ROM being read: how often it stores A to the bank registers of each mapper (LD (nnnn),A = 32h nn nn)
+    enum { A5000, A6000, A6800, A7000, A77FF, A7800, A8000, A9000, AA000, AB000, NADDR };
+    uint32_t cnt[NADDR];
+    uint8_t hist1, hist2;
+    // the copies out of the firmware pack, in progress
+    uint32_t fc_i, fc_pos, fc_done;
+    bool fc_fresh, fc_seeked;
     // the machine pack: a window that slides forward
     uint8_t mp_win[PACK_WIN];
     uint32_t mp_base, mp_len;
@@ -157,14 +180,15 @@ struct Walk {
     }
 
     // ---- the memory
-    void put(uint32_t addr, const uint8_t *p, uint32_t n) { if (n) src->mem.write(src->mem.ctx, addr, p, n); }
+    void put(uint32_t addr, const uint8_t *p, uint32_t n) { if (n) { src->mem.write(src->mem.ctx, addr, p, n); spent += n; } }
     void defer_copy(uint32_t srcoff, uint32_t dst, uint32_t n)
     {
         if (ncopies >= MAX_COPIES) { buf_err = true; return; }
         copies[ncopies++] = Copy{srcoff, dst, n};
+        expected += n;
     }
     // the copies out of the firmware pack, in the order of the pack: one pass (a rewind when two overlap or go back)
-    bool flush_copies()
+    void flush_begin()
     {
         for (uint32_t i = 1; i < ncopies; i++) {                    // insertion sort by source
             const Copy c = copies[i];
@@ -172,33 +196,85 @@ struct Walk {
             while (k > 0 && copies[k - 1].src > c.src) { copies[k] = copies[k - 1]; k--; }
             copies[k] = c;
         }
+        fc_i = 0; fc_pos = 0; fc_done = 0; fc_fresh = true; fc_seeked = false;
+    }
+    // 1: all copied, 0: the budget is spent (call again), -1: the firmware pack could not be read
+    int flush_step()
+    {
         const Pack &f = src->firmware;
-        uint32_t pos = 0;
-        bool fresh = true;
-        for (uint32_t i = 0; i < ncopies; i++) {
-            const Copy &c = copies[i];
-            if (c.src < pos || fresh) {
-                if (!f.rewind || !f.rewind(f.ctx)) return false;
-                pos = 0;
-                fresh = false;
+        while (fc_i < ncopies) {
+            const Copy &c = copies[fc_i];
+            if (!fc_seeked) {
+                if (c.src < fc_pos || fc_fresh) {
+                    if (!f.rewind || !f.rewind(f.ctx)) return -1;
+                    fc_pos = 0;
+                    fc_fresh = false;
+                }
+                while (fc_pos < c.src) {
+                    const uint32_t want = c.src - fc_pos < PACK_WIN ? c.src - fc_pos : PACK_WIN;
+                    const uint32_t got = f.read(f.ctx, chunk, want);
+                    if (!got) return -1;
+                    fc_pos += got;
+                }
+                fc_seeked = true;
             }
-            while (pos < c.src) {
-                const uint32_t want = c.src - pos < PACK_WIN ? c.src - pos : PACK_WIN;
+            while (fc_done < c.n) {
+                if (budget && spent >= budget) return 0;
+                const uint32_t want = c.n - fc_done < PACK_WIN ? c.n - fc_done : PACK_WIN;
                 const uint32_t got = f.read(f.ctx, chunk, want);
-                if (!got) return false;
-                pos += got;
+                if (!got) return -1;
+                put(c.dst + fc_done, chunk, got);
+                fc_done += got;
+                fc_pos += got;
+                filebytes += got;
             }
-            uint32_t done = 0;
-            while (done < c.n) {
-                const uint32_t want = c.n - done < PACK_WIN ? c.n - done : PACK_WIN;
-                const uint32_t got = f.read(f.ctx, chunk, want);
-                if (!got) return false;
-                put(c.dst + done, chunk, got);
-                done += got;
-                pos += got;
-            }
+            fc_i++;
+            fc_done = 0;
+            fc_seeked = false;
         }
-        return true;
+        return 1;
+    }
+
+    // ---- the guess: the stores to the bank registers in the ROM's code
+    void scan_reset() { memset(cnt, 0, sizeof cnt); hist1 = hist2 = 0; }
+    void scan(const uint8_t *p, uint32_t n)
+    {
+        for (uint32_t i = 0; i < n; i++) {
+            const uint8_t b = p[i];
+            if (hist2 == 0x32) {                                     // LD (nnnn),A: hist1 = low, b = high
+                const uint32_t a = (uint32_t)b << 8 | hist1;
+                switch (a) {
+                case 0x5000: cnt[A5000]++; break;
+                case 0x6000: cnt[A6000]++; break;
+                case 0x6800: cnt[A6800]++; break;
+                case 0x7000: cnt[A7000]++; break;
+                case 0x77FF: cnt[A77FF]++; break;
+                case 0x7800: cnt[A7800]++; break;
+                case 0x8000: cnt[A8000]++; break;
+                case 0x9000: cnt[A9000]++; break;
+                case 0xA000: cnt[AA000]++; break;
+                case 0xB000: cnt[AB000]++; break;
+                default: break;
+                }
+            }
+            hist2 = hist1;
+            hist1 = b;
+        }
+    }
+    // The configuration id of the mapper whose bank registers the code stores to, 0 = no evidence. A store to an address only that mapper has counts twice, one to an address
+    // several share (6000h, 7000h) once; on a tie the 16 KiB mapper wins over the 8 KiB ones, those over Konami with SCC, that over Konami without.
+    uint8_t guess_id() const
+    {
+        const uint32_t a16 = 2 * cnt[A77FF] + cnt[A6000] + cnt[A7000];
+        const uint32_t a8 = 2 * (cnt[A6800] + cnt[A7800]) + cnt[A6000] + cnt[A7000];
+        const uint32_t scc = 2 * (cnt[A5000] + cnt[A9000] + cnt[AB000]) + cnt[A7000];
+        const uint32_t kon = 2 * (cnt[A8000] + cnt[AA000]) + cnt[A6000];
+        uint32_t best = a16;
+        uint8_t id = FW_ASCII16;
+        if (a8 > best) { best = a8; id = FW_ASCII8; }
+        if (scc > best) { best = scc; id = FW_KONAMISCC; }
+        if (kon > best) { best = kon; id = FW_KONAMI; }
+        return best >= 2 ? id : 0;
     }
 
     // ---- the tables
@@ -303,7 +379,21 @@ void Walk::fill_ram(Regs &r, Regs &n)
         defer_copy(p0 - DDR3_FW_PACK, r.ram_addr, count);
         written = count;
     } else {
+        if (fill_resume) {                                       // the fill went on after the budget ended the last call
+            written = fill_written;
+            crc = fill_crc;
+            fill_resume = false;
+        } else if (r.crc_en) {
+            scan_reset();
+        }
         while (written < count) {
+            if (budget && spent >= budget) {                     // n keeps the header bytes read so far; the state stays FILL_RAM
+                fill_resume = true;
+                fill_written = written;
+                fill_crc = crc;
+                yielded = true;
+                return;
+            }
             uint32_t k = count - written < PACK_WIN ? count - written : PACK_WIN;
             const uint32_t a = (r.ram_addr + written) & MASK27;
             if (r.fill_ddr) {
@@ -324,7 +414,9 @@ void Walk::fill_ram(Regs &r, Regs &n)
             } else {
                 for (uint32_t i = 0; i < k; i++) chunk[i] = pattern(r, a + i);
             }
+            if (r.fill_ddr) filebytes += k;
             if (r.crc_en) {
+                scan(chunk, k);
                 crc = crc32_update(crc, chunk, k);
                 for (uint32_t i = 0; i < k; i++) {                       // the header bytes of the ROM: file offsets 0..3 and 4000h..4003h
                     const uint32_t o = written + i;
@@ -354,36 +446,37 @@ void Walk::fill_ram(Regs &r, Regs &n)
 void Walk::search_crc(Regs &r, Regs &n)
 {
     const uint32_t size = src->db.size;
-    const uint32_t cart_size = r.cart_id ? src->rom[1].size : src->rom[0].size;
+    const int c = r.cart_id ? 1 : 0;
+    const uint32_t cart_size = src->rom[c].size;
     const bool plain_ok = cart_size <= 0x10000;
     const bool ab0 = r.hdr0[0] == 0x41 && r.hdr0[1] == 0x42;
     const bool ab4 = cart_size > 0x4000 && r.hdr4[0] == 0x41 && r.hdr4[1] == 0x42;
     const uint8_t plain_id = ab0 ? ((r.hdr0[3] >> 6) == 2 ? FW_PLAIN_8000 : ((r.hdr0[3] >> 6) == 0 && (((uint16_t)r.hdr0[3] << 8) | r.hdr0[2]) != 0 ? FW_PLAIN_0000 : FW_PLAIN_4000))
                        : ab4 ? FW_PLAIN_0000 : FW_PLAIN_4000;
     const bool fw = src->firmware.size > 0;
-    auto goto_plain = [&]() {
-        n.ddr3_addr = (DDR3_FW_PACK + 0x10 + ((uint32_t)plain_id << 2)) & MASK28;
+    // the configuration `id` of the firmware pack: its table entry is read, the way a database hit does it
+    auto go_cfg = [&](uint8_t id, uint8_t how) {
+        cart_cfg[c] = id;
+        cart_how[c] = how;
+        n.ddr3_addr = (DDR3_FW_PACK + 0x10 + ((uint32_t)id << 2)) & MASK28;
         n.ddr3_rd = true;
         n.read_cnt = 4;
         n.fw_space = true;
         n.state = ST_READ_CONF;
         n.next_state = ST_GET_FW_ADDR;
     };
-    if (size == 0) {                                                  // STATE_SEARCH_CRC32_INIT without a DB
-        n.crc_en = false;
-        L->rom_crc[r.cart_id] = r.crc_value;
-        if (plain_ok && fw) {
-            goto_plain();
+    n.crc_en = false;
+    L->rom_crc[c] = r.crc_value;
+    const uint8_t chosen = rq->cart_cfg[c];
+    if (chosen != CFG_AUTO && chosen >= FW_ROM_CFG_MIN) {              // the user's choice replaces the search
+        if (fw) {
+            go_cfg(chosen, HOW_CHOSEN);
         } else {
-            n.ddr3_addr = r.save_addr;
-            n.ddr3_rd = true;
-            n.error = plain_ok ? ERR_NOT_FW_CONF : ERR_NO_CRC_DB;
+            n.error = ERR_NOT_FW_CONF;
             n.state = ST_STOP;
         }
         return;
     }
-    n.crc_en = false;
-    L->rom_crc[r.cart_id] = r.crc_value;
     // the search: entries of 8 bytes, crc32 in bytes 0..3 (low first), the configuration id in byte 4; the module tests an entry when it has read its eighth byte, so only whole entries
     const uint32_t crc = r.crc_value;
     for (uint32_t e = 0; (e + 1) * 8 <= size; e++) {
@@ -391,12 +484,7 @@ void Walk::search_crc(Regs &r, Regs &n)
         for (int i = 0; i < 8; i++) b[i] = db_at(e * 8 + i);
         if (crc == ((uint32_t)b[3] << 24 | (uint32_t)b[2] << 16 | (uint32_t)b[1] << 8 | b[0])) {
             if (fw) {
-                n.ddr3_addr = (DDR3_FW_PACK + 0x10 + ((uint32_t)b[4] << 2)) & MASK28;
-                n.ddr3_rd = true;
-                n.read_cnt = 4;
-                n.fw_space = true;
-                n.state = ST_READ_CONF;
-                n.next_state = ST_GET_FW_ADDR;
+                go_cfg(b[4], HOW_DB);
             } else {
                 n.error = ERR_NOT_FW_CONF;
                 n.state = ST_STOP;
@@ -404,12 +492,15 @@ void Walk::search_crc(Regs &r, Regs &n)
             return;
         }
     }
+    const uint8_t g = !plain_ok && rq->guess ? guess_id() : 0;
     if (plain_ok && fw) {
-        goto_plain();
+        go_cfg(plain_id, HOW_HEADER);
+    } else if (g && fw) {
+        go_cfg(g, HOW_GUESS);
     } else {
         n.ddr3_addr = r.save_addr;
         n.ddr3_rd = true;
-        n.error = plain_ok ? ERR_NOT_FW_CONF : ERR_NO_CRC_FOUND;
+        n.error = plain_ok || g ? ERR_NOT_FW_CONF : size == 0 ? ERR_NO_CRC_DB : ERR_NO_CRC_FOUND;
         n.state = ST_STOP;
     }
 }
@@ -468,6 +559,8 @@ bool Walk::step()
         n.ref_dev_block = false; n.ref_dev_mem = false; n.set_offset = false; n.fix_offset = false;
         if (r.restart) {
             n.restart = false;
+            cart_cfg[0] = cart_cfg[1] = CFG_AUTO;
+            cart_how[0] = cart_how[1] = HOW_NONE;
             memset(L->machine_id, 0, sizeof L->machine_id);
             n.state = ST_CLEAN;
         } else {
@@ -730,6 +823,7 @@ bool Walk::step()
             n.next_state = ST_LOAD_CONF;
             n.state = ST_READ_CONF;
             const int c = r.conf[3] & 1;
+            cart_slots |= (uint8_t)(1u << c);
             n.cart_id = c;
             n.fw_mem = false;
             const uint32_t conf_rom_size = src->rom[c].size;
@@ -993,7 +1087,7 @@ const char *error_text(int err)
     case ERR_MISSING_SOURCE: return "the machine needs a device this core does not have";
     case ERR_NO_CRC_DB: return "the ROM needs a mapper: vampier.db is missing";
     case ERR_NO_CRC_FOUND: return "the ROM is not in vampier.db: its mapper is not known";
-    case ERR_NO_MEMORY: return "not enough system memory";
+    case ERR_NO_MEMORY: return "the machine and the cartridges need more memory than the core has: use a smaller ROM";
     case ERR_FDC_PRESENT: return "the machine has a disk controller already";
     case ERR_ROM_TOO_BIG: return "the ROM is too big";
     case ERR_IO: return "a file could not be read";
@@ -1004,14 +1098,19 @@ const char *error_text(int err)
 
 void init(Loader *l) { memset(l, 0, sizeof *l); }
 
-void build(Loader *l, const Request &rq, const Sources &src, Result *out)
+namespace {
+
+Walk g_w;                       // the walk of the load in progress (one at a time): load_step resumes it
+
+void walk_begin(Loader *l, const Request &rq, const Sources &src)
 {
-    static Walk w;
+    Walk &w = g_w;
     memset(&w.dc, 0, sizeof w.dc);
+    w.rq_c = rq;
+    w.src_c = src;
+    w.rq = &w.rq_c;
+    w.src = &w.src_c;
     w.L = l;
-    w.rq = &rq;
-    w.src = &src;
-    w.out = out;
     w.io_err = w.buf_err = false;
     w.ram_end = 0;
     w.mp_base = 0;
@@ -1020,6 +1119,21 @@ void build(Loader *l, const Request &rq, const Sources &src, Result *out)
     w.db_len = 0;
     w.ncopies = 0;
     w.fw_len = 0;
+    w.phase = Walk::PH_WALK;
+    w.err = ERR_NONE;
+    w.steps = 0;
+    w.budget = w.spent = 0;
+    w.yielded = w.fill_resume = false;
+    w.fill_written = w.fill_crc = 0;
+    w.filebytes = 0;
+    w.pct_last = 0;
+    w.cart_cfg[0] = w.cart_cfg[1] = CFG_AUTO;
+    w.cart_how[0] = w.cart_how[1] = HOW_NONE;
+    w.cart_slots = 0;
+    w.scan_reset();
+    w.expected = src.machine.size;
+    for (int c = 0; c < 2; c++)
+        if (rq.cart_typ[c] == CART_TYP_ROM && src.rom[c].size <= ROM_MAX) w.expected += src.rom[c].size;
     if (src.machine.size && src.machine.rewind) src.machine.rewind(src.machine.ctx);
     // the firmware pack's tables: header, directory, configurations, the table of ROM addresses
     if (src.firmware.size) {
@@ -1038,16 +1152,44 @@ void build(Loader *l, const Request &rq, const Sources &src, Result *out)
     l->r.state = ST_IDLE;
     l->r.fdc_cart_off = false;
     l->r.ddr3_rd = false;
-    uint32_t steps = 0;
-    while (w.step()) {
-        if (++steps > 400000000u) { w.io_err = true; break; }
+}
+
+// the walk is over: its error, or on to the copies out of the firmware pack
+void walk_end()
+{
+    Walk &w = g_w;
+    Loader *l = w.L;
+    int err = l->r.error;
+    if (w.buf_err) err = ERR_BUFFER;
+    if (w.io_err) err = ERR_IO;
+    if (err == ERR_NONE && l->r.state == ST_STOP) err = l->r.error;
+    w.err = err;
+    if (err != ERR_NONE) { w.phase = Walk::PH_FAILED; return; }
+    w.flush_begin();
+    w.phase = Walk::PH_FLUSH;
+}
+
+uint8_t progress()
+{
+    Walk &w = g_w;
+    uint8_t p = 0;
+    if (w.phase == Walk::PH_DONE) return 100;
+    if (w.expected) {
+        const uint64_t q = (uint64_t)w.filebytes * 100 / w.expected;
+        p = q > 99 ? 99 : (uint8_t)q;
     }
+    if (p < w.pct_last) p = w.pct_last;
+    w.pct_last = p;
+    return p;
+}
+
+// what the load found, into *out (also after an error: what there is)
+void finish(Result *out)
+{
+    Walk &w = g_w;
+    Loader *l = w.L;
     memset(out, 0, sizeof *out);
-    out->error = l->r.error;
-    if (w.buf_err) out->error = ERR_BUFFER;
-    if (w.io_err) out->error = ERR_IO;
-    if (out->error == ERR_NONE && l->r.state == ST_STOP) out->error = l->r.error;
-    if (out->error == ERR_NONE && !w.flush_copies()) out->error = ERR_IO;
+    out->error = w.err;
     Tables &t = l->t;
     t.config = (uint16_t)((l->r.cpu & 3) | (l->r.wait_count & 7) << 2 | (l->r.cpu_clock_sel & 7) << 5 | (l->r.cmos_z80 & 1) << 8 | (l->r.vdp_io_wait & 1) << 9 | (l->r.fdd & 63) << 10);
     out->t = t;
@@ -1064,6 +1206,23 @@ void build(Loader *l, const Request &rq, const Sources &src, Result *out)
         out->flash[k].size = (uint32_t)(e >> 1) & 0x1FFFF;
         out->flash[k].lo = (k & 1) ? 0x700000 : ((l->r.fl_mf >> k) & 1) ? 0x010000 : 0;
     }
+    for (int c = 0; c < 2; c++) {
+        out->cart_cfg[c] = w.cart_cfg[c];
+        out->cart_how[c] = w.cart_how[c];
+    }
+    out->cart_slots = w.cart_slots;
+    out->fdc_cart_dropped = l->r.fdc_cart_off;
+}
+
+}  // namespace
+
+void build(Loader *l, const Request &rq, const Sources &src, Result *out)
+{
+    walk_begin(l, rq, src);
+    uint8_t pct;
+    while (load_step(l, 0, &pct) == LOAD_MORE) {}
+    finish(out);
+    g_w.phase = Walk::PH_IDLE;
 }
 
 void write_tables(const Bus &bus, const Result &r)
@@ -1100,12 +1259,56 @@ void write_tables(const Bus &bus, const Result &r)
     }
 }
 
-int load(Loader *l, const Bus &bus, const Request &rq, const Sources &src, Result *out, uint32_t timeout_ms)
+int load_begin(Loader *l, const Bus &bus, const Request &rq, const Sources &src, Result *out)
 {
+    (void)out;
     const uint8_t c0 = bus.ctrl_get(bus.ctx);
     bus.ctrl_set(bus.ctx, (uint8_t)(c0 | CTRL_RESET_HOLD | CTRL_LOAD_HOLD));
-    build(l, rq, src, out);
-    if (out->error != ERR_NONE) return out->error;
+    walk_begin(l, rq, src);
+    return ERR_NONE;
+}
+
+int load_step(Loader *l, uint32_t max_bytes, uint8_t *pct)
+{
+    (void)l;
+    Walk &w = g_w;
+    if (w.phase == Walk::PH_FAILED) return w.err;
+    if (w.phase == Walk::PH_DONE) { if (pct) *pct = 100; return ERR_NONE; }
+    if (w.phase == Walk::PH_IDLE) return ERR_IO;
+    w.budget = max_bytes;
+    w.spent = 0;
+    if (w.phase == Walk::PH_WALK) {
+        for (;;) {
+            w.yielded = false;
+            if (!w.step()) { walk_end(); break; }
+            if (++w.steps > 400000000u) { w.io_err = true; walk_end(); break; }
+            if (w.yielded || (w.budget && w.spent >= w.budget)) {
+                if (pct) *pct = progress();
+                return LOAD_MORE;
+            }
+        }
+        if (w.phase == Walk::PH_FAILED) return w.err;
+    }
+    const int f = w.flush_step();
+    if (f < 0) { w.err = ERR_IO; w.phase = Walk::PH_FAILED; return w.err; }
+    if (f == 0) {
+        if (pct) *pct = progress();
+        return LOAD_MORE;
+    }
+    w.phase = Walk::PH_DONE;
+    if (pct) *pct = 100;
+    return ERR_NONE;
+}
+
+int load_end(Loader *l, const Bus &bus, Result *out, uint32_t timeout_ms)
+{
+    (void)l;
+    Walk &w = g_w;
+    if (w.phase != Walk::PH_DONE && w.phase != Walk::PH_FAILED) return ERR_IO;     // the walk is not over
+    finish(out);
+    const bool failed = w.phase == Walk::PH_FAILED;
+    w.phase = Walk::PH_IDLE;
+    if (failed) return out->error;
     write_tables(bus, *out);
     uint32_t t0 = bus.now_ms(bus.ctx);
     while (!(bus.status(bus.ctx) & STATUS_LOAD_DONE)) {
@@ -1118,8 +1321,31 @@ int load(Loader *l, const Bus &bus, const Request &rq, const Sources &src, Resul
         if (bus.now_ms(bus.ctx) - t0 > timeout_ms) return ERR_IO;
         bus.delay_ms(bus.ctx, 1);
     }
+    if (bus.after_reset) bus.after_reset(bus.ctx);
     if (bus.inval) bus.inval(bus.ctx);
     return ERR_NONE;
+}
+
+int load(Loader *l, const Bus &bus, const Request &rq, const Sources &src, Result *out, uint32_t timeout_ms)
+{
+    int e = load_begin(l, bus, rq, src, out);
+    if (e != ERR_NONE) return e;
+    uint8_t pct;
+    while ((e = load_step(l, 0, &pct)) == LOAD_MORE) {}
+    return load_end(l, bus, out, timeout_ms);
+}
+
+// ---- the ROM mapper configurations the user may choose (cart_device.json, ids >= 20, without Yamanooto: decision 1 of 2026-12-18)
+const RomCfg *rom_cfgs(uint32_t *n)
+{
+    static const RomCfg list[] = {
+        {20, "0x0000"}, {21, "0x4000"}, {22, "0x8000"}, {23, "16kb"}, {24, "KUC"}, {25, "Generic8kB"}, {26, "Mirror_0x0000"}, {27, "Mirror_0x4000"}, {28, "Mirror_0x8000"},
+        {29, "CrossBlaim"}, {30, "HarryFox"}, {31, "Zemina80"}, {32, "Zemina90"}, {33, "ASCII16SRAM2"}, {34, "ASCII16SRAM8"}, {35, "ASCII8SRAM2"}, {36, "ASCII8SRAM8"},
+        {40, "SuperSwangi"}, {41, "Synthesizer"}, {42, "MSXWrite"}, {49, "RTYPE"}, {50, "ASCII8"}, {51, "ASCII16"}, {52, "KONAMI"}, {53, "WIZARDRY"}, {54, "KOEI"},
+        {55, "GM2_ROM"}, {56, "KonamiSCC"}, {57, "ASCII16X"}, {58, "NEO8"}, {59, "NEO16"}, {60, "MSXDOS2"},
+    };
+    if (n) *n = (uint32_t)(sizeof list / sizeof list[0]);
+    return list;
 }
 
 }  // namespace msxload

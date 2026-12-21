@@ -2,6 +2,9 @@
 // Disk helpers of the MSX core: see msxdisk.h. The blank images are the MSX-DOS 1 formats (FAT12, 512 byte sectors, 2 sectors a cluster, 112 root entries,
 // one reserved sector): 720 KB = 80 tracks, 2 sides, 9 sectors, media F9, 3 sectors a FAT; 360 KB = 1 side, media F8, 2 sectors a FAT.
 // tools/mkdsk.py builds the same bytes; test_msxdisk.cc and test_mkdsk.py hold one CRC32 each of them.
+// Checked 2026-12-21 against real MSX disk images (formatted by NO$MSX, DSKTOOL, DiskMgr, fMSX, RuMSX, Sony, Canon and Melco disk ROMs): the BPB (0x0B-0x1D) of both formats,
+// the media byte and FAT bytes 0-2 are byte-equal; 0x1E = RET with zeros after it is what NO$MSX's blank disks carry (the other formatters write D0 = RET NC and a loader
+// there); the jump at 0 is EB 3C 90 where those formatters write EB FE 90. Whether a disk ROM boots it to Disk BASIC is the board's check (media plan 3.3).
 #include "msxdisk.h"
 
 namespace msxdisk {

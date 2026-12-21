@@ -14,7 +14,8 @@
 //   L6  release: the first loads the machine (C-BIOS), a second one is a warm reset (no load), cold_start makes the next one load again
 //   L7  the poll runs the base's media.poll (the disk mailbox, the USB keys) and asks again while there was work, bounded
 //   L8  the disks: msx.disk_mount refuses a size no drive takes, sets the read-only bit before the base mounts, "and reset" resets after; eject drains first; the follower gives a disk the
-//       base mounted by itself its read-only bit; the setting "Write protect" sets it on a writable file; msx.disk_create writes a 720 / 360 KB blank image and mounts it
+//       base mounted by itself its read-only bit; the setting "Write protect" sets it on a writable file; msx.disk_create writes a 720 / 360 KB blank image and mounts it; a machine with no
+//       drive takes the disk and says so (the answer, a notice after "and reset", the status of a load that leaves a disk without its drive)
 //   L9  media_flush waits for the disk queue (and says so when it does not drain), media_pending sees it
 //   L10 the cartridges: msx.cart_insert as a job (steps, progress, loaded, slot spec), the mount slots store a spec, eject empties and resets; freeze_start + autosave leave the poll running
 #include <stddef.h>
@@ -468,6 +469,9 @@ int main()
     CHECK(run_op("msx.disk_mount", { 0, 0 }, "/d/small.dsk") == OPE_FAILED && strstr(out_text.c_str(), "737280") != nullptr && count_calls("sectors.mount") == 0);
     CHECK(run_op("msx.disk_mount", { 0, 0 }, "/d/none.dsk") == OPE_FAILED && count_calls("sectors.mount") == 0);
     CHECK(run_op("msx.disk_mount", { 0, 0 }, "/d/a.dsk") == OPE_OK && mount_spec[0] == "/d/a.dsk" && ro_at_mount[0] == 0 && count_calls("machine.cold_reset") == 0);
+    // C-BIOS MSX1 (loaded in L6) has no disk drive: the disk is mounted, and the answer says it is not read
+    printf("     %s\n", out_text.c_str());
+    CHECK(out_text == "a.dsk in drive A. The machine has no disk drive: set Slot 1 to FDC, or choose a machine with one");
     CHECK(run_op("msx.disk_mount", { 1, 0 }, "/d/b.dsk") == OPE_OK && mount_spec[1] == "/d/b.dsk" && ro_at_mount[1] == 1);              // a read-only file: the bit is set before the base mounts
     CHECK(regs[off(DRV_disk_unit1_ro_ADDR)] == 1 && regs[off(DRV_disk_unit0_ro_ADDR)] == 0);
     unit_spec[0] = "/d/a.dsk";
@@ -476,7 +480,15 @@ int main()
     calls.clear();
     cold_resets = 0;
     // "and reset": the base's reset follows the mount
+    notice_text.clear();
     CHECK(run_op("msx.disk_mount", { 0, 1 }, "/d/a.dsk") == OPE_OK && count_calls("sectors.mount") == 1 && calls.back() == "machine.cold_reset" && strstr(out_text.c_str(), "reset") != nullptr);
+    // the action closes the menu: the sentence waits for its next opening too
+    CHECK(strstr(out_text.c_str(), "a.dsk in drive A, reset. The machine has no disk drive") == out_text.c_str() && notice_text == out_text);
+    // a load that leaves the mounted disks without their drives names them in its status (msx.status, the answer of msx.pick)
+    CHECK(h->cold_start(msg, sizeof msg) == 0 && h->init(msg, sizeof msg) == 0 && h->release(msg, sizeof msg) == 0);
+    printf("     status: %s\n", state_of("msx.status"));
+    CHECK(strstr(state_of("msx.status"), "Loaded C-BIOS") == state_of("msx.status") &&
+          strstr(state_of("msx.status"), "; drive A (a.dsk), drive B (b.dsk) not read. The machine has no disk drive: set Slot 1 to FDC") != nullptr);
     // the setting "Write protect A" protects a writable file
     CHECK(run_op("msx.disk_wp_a", { 1 }) == OPE_OK && regs[off(DRV_disk_unit0_ro_ADDR)] == 1);
     CHECK(run_op("msx.disk_wp_a", { 0 }) == OPE_OK && regs[off(DRV_disk_unit0_ro_ADDR)] == 0);

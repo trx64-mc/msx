@@ -9,7 +9,8 @@
 //   <home>/machine.sel                   the machine chosen, as its id ("Vendor/Name"): one line
 // Also here (docs/handover/media-plan.md 3.1, 3.2 M4): the two cartridge slots (a ROM file or a firmware cartridge, the mapper chosen or guessed), what the load asks of msxload for
 // them, the save images (msxnv) loaded under the reset hold and written back, and the decision whether a reset needs a load at all.
-// Not here (later packages, see docs/handover/m1-app.md): the SHA1 index and "SHA1 differs" (WP9b: Io::find gets the SHA1 already), disks (R4a/R4b: msxdisk, msx.cc), cassette (WP13).
+// The disks are msxdisk's and msx.cc's (the images, the DISK block, the base's sector server); this file only says which drives the loaded machine has (drives, drive_missing).
+// Not here (later packages, see docs/handover/m1-app.md): the SHA1 index and "SHA1 differs" (WP9b: Io::find gets the SHA1 already), cassette (WP13).
 #pragma once
 #include <stdint.h>
 #include "msxload.h"
@@ -157,5 +158,15 @@ int load_end(App *a, char *msg, int msglen);
 // media_flush, 7 for the task. Owners whose save failed earlier are retried with it. -1 with a text in msg (one owner failing does not stop the others).
 int nv_save(App *a, unsigned which, char *msg, int msglen);
 bool nv_pending(App *a);                    // some owner is dirty or a save failed and waits for its retry
+
+// ---- the drives of the last good load
+// msx_config.fdd[1:0] of the tables (msxload.h LD_CONFIG byte 1): bit u = the machine has drive u (A = 0, B = 1), from its own controller or from the FDC cartridge in slot A. msx_secbuf.sv
+// shows a mounted image to the controller only where that bit is set (fdd_en). -1: no good load since the last load_begin, nothing is known.
+int drives(const App *a);
+// A disk in drive `unit` that the loaded machine does not have is mounted but never read. true with the sentence for the person in out ("The machine has no disk drive: set Slot 1 to FDC, or choose
+// a machine with one" / "The machine has only drive A"); false when the drive is there or nothing is known (out is then "").
+bool drive_missing(const App *a, int unit, char *out, int cap);
+// "; <text>" appended to the status of the last load (msx.status), cut at STATUS_BYTES
+void status_note(App *a, const char *text);
 
 }  // namespace msxapp

@@ -12,7 +12,8 @@
 //             bit, writes the save images dirty at the menu's opening ("Autosave battery RAM")
 //   machine   msx.pick (F5 list), msx.save (picture as BMP), msx.set_system, msx.frames
 //   cartridge msx.cart_insert (a job), msx.cart_eject, msx.cart_mapper_1 / _2 and msx.cart_mapper (the mapper list), msx.slot_type_1 / _2 (settings "Slot 1" / "Slot 2")
-//   disk      msx.disk_mount, msx.disk_eject, msx.disk_wp_a / _b (settings "Write protect A" / "B"), msx.disk_create
+//   disk      msx.disk_mount, msx.disk_eject, msx.disk_wp_a / _b (settings "Write protect A" / "B"), msx.disk_create; a disk in a drive the loaded machine does not have is mounted and the
+//             answer says so (msxapp::drive_missing), and so does the status of a load that leaves a mounted disk without its drive
 //   saves     msx.nv_save (task), msx.nv_autosave (setting)
 // The registers are named by the driver table the SDK generates from gateware.toml (DRV_<block>_<property>_ADDR), relative to the core window.
 #include <stddef.h>
@@ -466,9 +467,11 @@ int load_all(uint32_t ix, char *msg, int msglen)
     return r;
 }
 
+void drive_status_note();
+
 // release: when the machine or a cartridge slot differs from the last good load (msxapp::needs_load, D3) the machine and both slots are loaded while it is held; else the hold falls and the
 // machine resets as it is (its RAM, SRAM and RTC stay, as MiSTer's Reset). A load that fails does not release: the reason is the hook's message (the base shows it) and the state msx.status,
-// and the machine stays held until another one is chosen (msx.pick) or the core is reset.
+// and the machine stays held until another one is chosen (msx.pick) or the core is reset. After a load the status names a disk in a drive the new machine does not have.
 int hook_release(char *msg, int msglen)
 {
     if (!ensure_app()) {
@@ -478,7 +481,10 @@ int hook_release(char *msg, int msglen)
     }
     g_sel = 0xFFFFFFFFu;                    // the choice is read again: a reset after msx.pick, or a changed machine.sel
     const uint32_t ix = chosen();
-    if (msxapp::needs_load(&g_app, ix) && load_all(ix, msg, msglen)) return load_failed(msg, msglen);
+    if (msxapp::needs_load(&g_app, ix)) {
+        if (load_all(ix, msg, msglen)) return load_failed(msg, msglen);
+        drive_status_note();
+    }
     return release_machine(ix, msg, msglen);
 }
 
@@ -663,6 +669,7 @@ int cart_insert_op(CoreCtx *, const OpArgs &a, OpOut &o)
         }
         const bool was_cancelled = g_job.cancelled;
         job_end(true, o);
+        drive_status_note();
         int p = 0;
         str_add(o.msg, o.msglen, &p, was_cancelled ? "Cancelled: loaded without the cartridge" : g_app.status);
         g_api->ctx->job_progress(100, a.s(0));
@@ -803,10 +810,49 @@ int mount_disk(const char *path, int u, char *msg, int msglen)
     return 0;
 }
 
+// A drive the loaded machine does not have (msxapp::drives: msx_config.fdd of the last good load) takes the image, but msx_secbuf never shows it to the controller: the sentence goes after the
+// message (". The machine has no disk drive: ..."). True when it was added; nothing when the drive is there or no machine is loaded.
+bool drive_note(int u, char *msg, int msglen)
+{
+    char t[120];
+    if (!g_app_ready || !msxapp::drive_missing(&g_app, u, t, sizeof t)) return false;
+    int p = (int)strlen(msg);
+    str_add(msg, msglen, &p, ". ");
+    str_add(msg, msglen, &p, t);
+    return true;
+}
+
+// After a load: the disks that sit in a drive the new machine does not have are named in the status of the load (msx.status, the answer of msx.pick), with one sentence (it depends only on
+// the drives the machine has): "drive A (a.dsk), drive B (b.dsk) not read. The machine has no disk drive: ..."
+void drive_status_note()
+{
+    if (!g_app_ready || !SVC_HAS(g_api->ctx, media_source)) return;
+    char line[200], t[120];
+    int p = 0;
+    bool any = false;
+    line[0] = 0;
+    for (int u = 0; u < 2; u++) {
+        char spec[200], tu[sizeof t];
+        if (!g_api->ctx->media_source(u ? "DSK1" : "DSK0", spec, sizeof spec) || !spec[0]) continue;
+        if (!msxapp::drive_missing(&g_app, u, tu, sizeof tu)) continue;
+        memcpy(t, tu, sizeof t);
+        str_add(line, sizeof line, &p, any ? ", " : "");
+        str_add(line, sizeof line, &p, u ? "drive B (" : "drive A (");
+        str_add(line, sizeof line, &p, base_name(spec));
+        str_add(line, sizeof line, &p, ")");
+        any = true;
+    }
+    if (!any) return;
+    str_add(line, sizeof line, &p, " not read. ");
+    str_add(line, sizeof line, &p, t);
+    msxapp::status_note(&g_app, line);
+}
+
 int disk_mount_op(CoreCtx *, const OpArgs &a, OpOut &o)
 {
     if (!g_api->io || !g_api->ops || !g_api->fs || !g_api->ctx) return again(o, "No register window or file service", OPE_FAILED);
-    if (mount_disk(a.s(0), a.i(1), o.msg, o.msglen)) return OPE_FAILED;
+    const int u = a.i(1);
+    if (mount_disk(a.s(0), u, o.msg, o.msglen)) return OPE_FAILED;
     if (a.i(2)) {
         char keep[120];
         int p = 0;
@@ -816,7 +862,11 @@ int disk_mount_op(CoreCtx *, const OpArgs &a, OpOut &o)
         p = 0;
         str_add(o.msg, o.msglen, &p, keep);
         str_add(o.msg, o.msglen, &p, ", reset");
+        // the drives of the machine the reset left (a Slot 1 = FDC applied by this reset gives one); the action closes the menu, so the sentence also waits for its next opening
+        if (drive_note(u, o.msg, o.msglen)) g_api->ctx->notice(o.msg, false);
+        return OPE_OK;
     }
+    drive_note(u, o.msg, o.msglen);
     return OPE_OK;
 }
 
@@ -879,6 +929,7 @@ int disk_create_op(CoreCtx *, const OpArgs &a, OpOut &o)
         return again(o, "The medium refused the file", OPE_FAILED);
     }
     if (mount_disk(path, 0, o.msg, o.msglen)) return OPE_FAILED;
+    drive_note(0, o.msg, o.msglen);
     return OPE_OK;
 }
 

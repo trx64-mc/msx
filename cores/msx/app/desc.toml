@@ -265,7 +265,7 @@ mount = "Insert in drive B"
 
 # ---- the file types. A cartridge is loaded as a job ("Loading <file> nn%", <- cancels): the machine and both slots go in while it is held, then the saves of the slot's ROM and the machine
 # (lib/msxapp.cc). A disk is mounted by msx.disk_mount: the size must be one of the four of the DISK block, the read-only bit is set from the file and the drive's setting first; "and reset" starts
-# the machine over, which boots the disk
+# the machine over, which boots the disk. A drive the loaded machine does not have takes the disk, and the answer says it is not read
 [[filetype]]
 ext = ".rom"
   [[filetype.action]]

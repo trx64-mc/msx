@@ -40,16 +40,20 @@ cancels. `d_gen` toggles at every mount event (the face's disk-change latch). R4
 `gateware.toml`: one block `disk` 0x100-0x13F replaces `disk.data`; fields as above.
 Differences from integrator-plan §0: the bus is `dk_we dk_re fw_addr[5:0]` (low six bits of `fw_addr`), `dk_rdata` also registered on a write (harmless); no ack. The statistics read is the exception above.
 
-## 4. msxdisk (app half, after milestone 1; not written)
+## 4. msxdisk (app half; built by the media work, 2026-12-21)
 
-`app/lib/msxdisk.{h,cc}`: a thin layer on `sec_mount/sec_eject/sec_service/sec_idle/sec_sync_all` of `coreapp/src/sectors.h` (the `.DSK` as a unit; `media_slot: sectors` for Disk A/B in `desc.toml`);
-before an eject or a machine change wait for DISK STATUS b0 = 0; after `sec_mount` write unit +1 b0 = the file's read-only state if it can be learned (5). `app/tools/mkdsk.py`: blank 720/360/640/320 KB `.DSK`
-(zeros, or 0xE5-filled, a FAT12 boot sector as MSX-DOS's FORMAT) - not written.
+Built as media-plan package M3 + M5 (`docs/handover/media-plan.md` 3.1, `docs/handover/media-integration.md`), not as first sketched here. The units are the base's
+sector server: `desc.toml` `[sector_media]` (prefix "DSK", the offsets above) plus one `[[media]]` per drive with `eject_op = "msx.disk_eject"` (the record keys of SDK
+`descrec.py`; there is no `media_slot` key). `lib/msx.cc` mounts through the op `sectors.mount` (size checked first by `msxdisk::geometry`), writes unit +1 b0 = file read
+only OR the drive's "Write protect" setting before the mount and follows `media_source("DSK0/1")` for mounts the base makes by itself; eject and `media_flush` wait for
+DISK STATUS b0 = 0 (`msxdisk::drain`, serving `media.poll`); the library poll `msx.poll` runs the base's `media.poll`, which serves the mailbox. A disk in a drive the
+loaded machine lacks (`msx_config.fdd`) is mounted and the answer says so. `lib/msxdisk.cc` and `app/tools/mkdsk.py` write the blank 720 / 360 KB images (FAT12, BPB
+byte-equal to real MSX disks, RET at 0x1E); `mkdsk.py add` / `ls` put files in and list them. 640 / 320 KB are mounted, not created.
 
 ## 5. Open points (Alex)
 
 1. **FM** is not built (N4 already ties the vendored density to MFM; no in-scope machine sets `param[5]`): confirm N4 stands for the face; FM would be the constant table of the generator + the shorter write gap.
-2. **Read-only images**: `[sector_media]` drops a write to a read-only file silently; the face reports WPROT only if msxdisk writes unit +1. Whether the app can learn `writable()` is the app coder's (`engines.h` is not API); else a read-only `.DSK` accepts writes that vanish.
+2. ~~Read-only images~~: answered by the media work: `lib/msx.cc` opens the file, asks the file service's `writable()` and writes unit +1 before `sectors.mount` (and on every change the base makes by itself), so the face reports WPROT.
 3. **State restore** of a command in flight is not covered (the four machines are held in idle under `act`; flags, registers, head, spin-up and run-on of both drives are words 0x300-0x302), rotation phase not covered.
 4. A literal CRC in a Write Track stream (no F7) is not checked; a Write Track data field with no preceding ID is dropped (needs the page before the mark).
 5. Hub: m1-mem.md says lines `0x01B100..0x01B1FF` for 64 KiB; 0x01B10000 >> 4 is `0x1B1000`, 4,096 lines to `0x1B1FFF`; I use 0x1B1000 + line (0..31).

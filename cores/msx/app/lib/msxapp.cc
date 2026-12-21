@@ -477,8 +477,8 @@ int prepare(App *a, uint32_t index, const msxload::Mem &mem, msxload::Sources *s
         return 1;
     }
 
-    // the firmware pack (cartridge firmware; the first picture has no cartridge): the region by the machine's keyboard, ROMs that are not there are left out as createDev.py does; a pack
-    // that cannot be written is not offered (WP11 says why when a cartridge needs it)
+    // the firmware pack (the firmware cartridges and the ROM mapper configurations): the region by the machine's keyboard, ROMs that are not there are left out as createDev.py does
+    // (load_begin refuses a slot type whose ROM is missing, D1); a pack that cannot be written is not offered, and load_begin refuses a firmware slot type then, saying so
     a->fctx = PackCtx{ a, 1, mi.keyboard == 2 ? (uint32_t)msxpack::REGION_JP : (uint32_t)msxpack::REGION_EN };
     const bool fw_ok = open_pack(&a->fctx);
 
@@ -677,6 +677,34 @@ int nv_save(App *a, unsigned which, char *msg, int msglen)
 bool nv_pending(App *a)
 {
     return a->nv_valid && ((a->env.nv && msxnv::dirty(*a->env.nv) != 0) || a->nv_failed != 0);
+}
+
+// ---- the drives
+int drives(const App *a) { return a->fp.valid ? (a->result.t.config >> 10) & 3 : -1; }
+
+bool drive_missing(const App *a, int unit, char *out, int cap)
+{
+    if (cap > 0) out[0] = 0;
+    const int d = drives(a);
+    if (d < 0 || unit < 0 || unit > 1 || ((d >> unit) & 1)) return false;
+    if (cap <= 0) return true;
+    Sb b(out, (uint32_t)cap);
+    if (d == 0) {
+        b.add("The machine has no disk drive: ");
+        b.add((a->result.cart_slots & 1) ? "set Slot 1 to FDC, or choose a machine with one" : "choose a machine with one");
+    } else {
+        b.add("The machine has only drive A");
+    }
+    return true;
+}
+
+void status_note(App *a, const char *text)
+{
+    const uint32_t n = (uint32_t)strlen(a->status);
+    if (n + 1 >= STATUS_BYTES) return;
+    Sb b(a->status + n, STATUS_BYTES - n);  // the tail only: Sb starts its buffer empty
+    b.add("; ");
+    b.add(text);
 }
 
 // ---- the load in steps

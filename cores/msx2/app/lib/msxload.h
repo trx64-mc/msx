@@ -48,6 +48,15 @@ enum { MAPPER_NONE = 0, MAPPER_OFFSET = 1, MAPPER_ASCII16X = 39, MAPPER_KUC = 44
 
 enum { CART_TYP_ROM = 11, CART_TYP_EMPTY = 12 };      // cart_typ_t: the others name a firmware cartridge
 
+// The mapper of a cartridge ROM is a configuration of the firmware pack (its id: cart_device.json). CFG_AUTO: the loader finds it (database, header, guess).
+enum { CFG_AUTO = 0xFF };
+// How a ROM cartridge's configuration was found (Result::cart_how)
+enum How { HOW_NONE, HOW_DB, HOW_HEADER, HOW_GUESS, HOW_CHOSEN };
+// A ROM mapper configuration the user may choose: id as in the firmware pack, name as in cart_device.json
+struct RomCfg { uint8_t id; const char *name; };
+// The ROM mapper configurations of cart_device.json (ids >= 20) without the types that are out of scope (Yamanooto); *n = how many.
+const RomCfg *rom_cfgs(uint32_t *n);
+
 // A byte stream read from its start: a pack. size 0 = there is none. rewind() starts again at byte 0.
 struct Pack {
     void *ctx;
@@ -76,6 +85,7 @@ struct Bus {
     void (*inval)(void *ctx);                  // may be null: the cache is not there yet
     uint32_t (*now_ms)(void *ctx);
     void (*delay_ms)(void *ctx, uint32_t ms);
+    void (*after_reset)(void *ctx);            // may be null: called once after STATUS b3 has fallen, before the invalidate (the reset is held: the saves go in here)
 };
 enum { CTRL_RESET_HOLD = 1, CTRL_HALT = 2, CTRL_LOAD_HOLD = 4, STATUS_LOAD_DONE = 8 };
 
@@ -96,6 +106,9 @@ struct Request {
     int bitstream;                             // Bitstream
     uint8_t cart_typ[2];                       // cart_typ_t of the slots A and B (CART_TYP_ROM: the ROM files)
     uint32_t mem_limit;                        // bytes of system memory the load may use, 0 = no limit (memory_upload with sdram_sz 1: 0x2000000)
+    // A ROM cartridge's configuration id used instead of the database search. CFG_AUTO, and any value below 20 (not a ROM configuration: so a zeroed Request too), = search.
+    uint8_t cart_cfg[2];
+    bool guess;                                // no database hit and more than 64 KiB: guess the mapper from the code; false = ERR_NO_CRC_FOUND as memory_upload
 };
 struct Sources {
     Pack machine;                              // the machine pack (size 0: none)
@@ -114,6 +127,10 @@ struct Result {
     FlashArea flash[4];
     bool main_ram_en;                          // a mapper PANASONIC_RAM (the turbo R: out of scope; the loader does not drive main_ram)
     uint32_t ram_end;                          // ram_addr at the end: system memory is used below it
+    uint8_t cart_cfg[2];                       // per slot, a ROM cartridge: the configuration id used (CFG_AUTO: no ROM cartridge walked)
+    uint8_t cart_how[2];                       // How that id was found (HOW_NONE: no ROM cartridge walked)
+    uint8_t cart_slots;                        // bit c: the machine pack has a BLOCK_CART for slot c
+    bool fdc_cart_dropped;                     // the machine has its own FDC: the FDC cartridge in slot A was left out
 };
 
 // What memory_upload keeps between loads (private to msxload.cc; here so that a caller can hold one).
@@ -146,13 +163,22 @@ struct Loader {
 };
 
 void init(Loader *l);
-// Walk the packs as memory_upload does, write the bytes into system memory, fill *out. The tables are not in the gateware yet.
+// Walk the packs as memory_upload does, write the bytes into system memory, fill *out (the tables are in *out; write_tables puts them into the loader page).
 void build(Loader *l, const Request &rq, const Sources &src, Result *out);
 // Write every byte of every table of r into the loader page.
 void write_tables(const Bus &bus, const Result &r);
-// The load sequence of 4.2 under B: hold (CTRL b0 and b2), build, write the tables, wait for STATUS b3, clear b2, wait for b3 to fall, invalidate. CTRL b0 stays set: the release is
+// The load sequence of 4.2 under B: hold (CTRL b0 and b2), build, write the tables, wait for STATUS b3, clear b2, wait for b3 to fall, bus.after_reset, invalidate. CTRL b0 stays set: the release is
 // the caller's. Returns the error of the build (ERR_NONE), or ERR_IO when STATUS b3 did not come or go (in `timeout_ms`).
 int load(Loader *l, const Bus &bus, const Request &rq, const Sources &src, Result *out, uint32_t timeout_ms = 2000);
+
+// The same load in steps (a job with a progress bar): load_begin is the hold and the set-up, load_step walks until about `max_bytes` bytes went into system memory (0 = to the end;
+// the unit is a 16 KiB chunk) and says how far it is in *pct (0..100), load_end writes the tables and does the sequence from "wait for b3" on, and calls bus.after_reset.
+// The walk lives in the file (one load at a time); `rq`, `src` are copied at load_begin, the callbacks and their contexts must stay valid until load_end. After an error from
+// any of the three the load is over (CTRL stays as load() leaves it); LOAD_MORE is no error. load() = load_begin, load_step(0), load_end: the same result as always.
+enum { LOAD_MORE = 0x4D4F5245 };
+int load_begin(Loader *l, const Bus &bus, const Request &rq, const Sources &src, Result *out);
+int load_step(Loader *l, uint32_t max_bytes, uint8_t *pct);
+int load_end(Loader *l, const Bus &bus, Result *out, uint32_t timeout_ms = 2000);
 
 // Packs from the pack writer (msxpack.h): a Pack whose rewind opens the writer again.
 }  // namespace msxload
