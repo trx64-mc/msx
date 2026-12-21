@@ -585,7 +585,7 @@ int main()
         SHOW(msxapp::set_mapper(&app, 0, CFG_AUTO) && !msxapp::needs_load(&app, def));
         f.saved["/u/g2.rom"] = rom;
         SHOW(msxapp::set_cart(&app, 0, "/u/g2.rom", msg, sizeof msg) && msxapp::needs_load(&app, def));
-        SHOW(msxapp::set_cart(&app, 0, "/u/game.rom", msg, sizeof msg) && msxapp::needs_load(&app, def));   // set_cart drops what was loaded: the next load takes it
+        SHOW(msxapp::set_cart(&app, 0, "/u/game.rom", msg, sizeof msg) && !msxapp::needs_load(&app, def));   // the file of the last good load again: nothing differs
 
         // the override: the chosen configuration is used, how = chosen
         SHOW(msxapp::set_mapper(&app, 0, other_id));
@@ -689,14 +689,15 @@ int main()
             for (uint32_t i = 0; i < NM && one == NM; i++) {
                 msxpack::MachineInfo mi;
                 msxpack::machine_info(i, &mi);
-                if (mi.bitstream != BS_MSX1 || !mi.builtin) continue;
+                if (mi.bitstream != BS_MSX1) continue;
                 tried++;
                 SHOW(msxapp::set_cart(&app, 1, "/u/game.rom", msg, sizeof msg));
                 SHOW(msxapp::set_cart(&app, 0, "", msg, sizeof msg));
                 r = Rec();
                 if (msxapp::load(&app, i, bus_of(&r), mem, msg, sizeof msg) == 0 && !(app.result.cart_slots & 2)) one = i;
             }
-            printf("     a machine without slot B: %s (%u tried)\n", one == NM ? "none among the C-BIOS ones" : app.status, tried);
+            printf("     a machine without slot B: %s (%u tried)\n", one == NM ? "none" : app.status, tried);
+            SHOW(one == NM || strstr(app.status, "no such slot") != nullptr);
         }
 
         // stepped = one-shot: the same tables, memory image and result

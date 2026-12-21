@@ -26,8 +26,8 @@ struct Env {
     const char *home;                       // the core's folder ("<dir>/msx"), "" when the core was not started from a .cor
     const char *other;                      // the other MSX core's folder, "" when there is none
     int bitstream;                          // msxload::BS_MSX1 or BS_MSX2: what the VARIANT register says
-    const msxnv::Files *fs;                 // the save images' files; null = no saves (a host test without them)
-    const msxnv::Regs *nv;                  // the NV block and system memory for msxnv; null = no saves
+    const msxnv::Files *fs = nullptr;               // the save images' files; null = no saves (a host test without them)
+    const msxnv::Regs *nv = nullptr;               // the NV block and system memory for msxnv; null = no saves
 };
 
 enum { MAX_PATH = 200, MAX_TOKENS = 64, MAX_MISSING = 8, ROWS_BYTES = 28 * 1024, STATUS_BYTES = 240 };
