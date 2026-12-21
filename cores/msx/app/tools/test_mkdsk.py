@@ -119,7 +119,7 @@ snap = bytes(fs.img)
 check(refuses(lambda: fs.add("DUP.TXT", b"y", 0), "exists") and bytes(fs.img) == snap, "K3 duplicate refused, image untouched")
 free = sum(1 for c in range(2, fs.nclus + 2) if fs.get(c) == 0)
 check(refuses(lambda: fs.add("huge.bin", bytes((free + 1) * 1024), 0), "disk full") and bytes(fs.img) == snap, "K3 disk full refused, image untouched")
-fs.add("fill.bin", bytes(free * 1024 - 1024), 0)
+fs.add("fill.bin", bytes(free * 1024), 0)
 check(all(fs.get(c) != 0 for c in range(2, fs.nclus + 2)) and refuses(lambda: fs.add("one.x", b"z", 0), "disk full"), "K3 full disk takes nothing more")
 fs2 = mk.Fat12(bytearray(mk.blank(360)))
 for i in range(112):
