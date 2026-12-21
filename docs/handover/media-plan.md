@@ -88,8 +88,9 @@ of its package, commits its header first, and runs host tests one at a time unde
 ```
 SDK=.sdk/trx64-sdk-0.7.0; A=cores/msx/app; T=$SCRATCH/t
 python3 -I $SDK/tools/descrec.py drivers $A/gateware.toml $T/drv --maps $SDK/maps
-nice -n 20 c++ -std=gnu++17 -Wall -I$SDK/include -I$T/drv -I$A/lib $A/tests/test_X.cc $A/lib/*.cc -o $T/test_X && $T/test_X
+nice -n 20 c++ -std=gnu++11 -Wall -I$SDK/include -I$T/drv -I$A/lib $A/tests/test_X.cc $A/lib/*.cc -o $T/test_X && $T/test_X
 ```
+-std=gnu++11 is the standard the SDK builds the app with (mk/app.mk:28), so the host tests catch what the target rejects (a default member initializer makes a struct a non-aggregate); test_pack and test_vendor use std::filesystem and stay on gnu++17.
 Every test links every `lib/*.cc` (`ci/lint.sh:147-152`): new files must compile on the host, no heap (`heap_peak = 0`), symbols in the file's namespace.
 Never run `test_machine.cc` by day (Verilator).
 

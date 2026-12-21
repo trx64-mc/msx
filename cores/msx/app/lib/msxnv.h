@@ -44,7 +44,7 @@ struct Files {
     bool (*create)(void *, const char *path);
     bool (*remove)(void *, const char *path);
     bool (*rename)(void *, const char *from, const char *to);
-    bool (*exists)(void *, const char *path) = nullptr;
+    bool (*exists)(void *, const char *path);
 };
 
 struct Flash { bool en; uint32_t addr, lo, size; };   // flash_area_t: system address, chip address of its first byte, size in 8 KiB units

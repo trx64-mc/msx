@@ -148,7 +148,8 @@ PY
         if python3 -I "$SDK_TOOLS/descrec.py" drivers "$A/gateware.toml" "$T/drv" "${maps[@]}" > /dev/null; then
           for f in "${tests[@]}"; do
             n="$(basename "$f" .cc)"
-            if "$cxx" -std=gnu++17 -Wall -I"$SDK/include" -I"$T/drv" -I"$A/lib" "$f" "$A"/lib/*.cc -o "$T/$n" > "$T/$n.log" 2>&1; then
+            std=gnu++11; grep -q "<filesystem>" "$f" && std=gnu++17   # the target builds the app as gnu++11 (SDK mk/app.mk)
+            if "$cxx" -std=$std -Wall -I"$SDK/include" -I"$T/drv" -I"$A/lib" "$f" "$A"/lib/*.cc -o "$T/$n" > "$T/$n.log" 2>&1; then
               "$T/$n" || bad "$f"
             else tail -20 "$T/$n.log"; bad "$f does not build"; fi
           done
