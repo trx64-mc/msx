@@ -21,5 +21,6 @@
 - STATUS bit 0 of the word comes from CTRL b0; only the kana bits are ever set besides.
 
 ## Alex's decisions
-- **Pixel aspect:** `aspect_x:aspect_y = 4:3` is the video coder's proposal (about a PAL TMS pixel); square 1:1 is the other. At 1080p no whole factor pair exists for 4:3 at 576 rows: the host layout decides; look at it on the board.
+- **Pixel aspect:** `aspect_x:aspect_y = 4:3` is the video coder's proposal (about a PAL TMS pixel); square 1:1 is the other. The host draws 4:3 at Scale Fit; at Integer scale 1 the SDK's `width_factor` (video.cc) rounds 4/3 to 1 (square).
+  Board test 2026-12-21 (turn 5): HB-75P to BASIC, picture 96 source pixels left of centre in both cores: `x0 = 576` assumed a 768-wide picture, the SDK centres at 672 and takes the rest as the core's offset (`init_bias`). Fixed: `x0 = 672`. The text looks wide because the border is off (status bit 41): open decision.
 - Machine choice is a file (`machine.sel`), not a settings row; confirm.
