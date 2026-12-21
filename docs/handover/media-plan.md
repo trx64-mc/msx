@@ -248,6 +248,8 @@ the first 0.7.0 `.cor` on the board confirms it.
 
 ## 5. Decisions for Alex (ranked; ask one at a time)
 
+**Decided 2026-12-21: Alex answered "Ja" to each of 1-9, one at a time; every recommendation below is the decision.** (D1-D9 in section 3.)
+
 1. Firmware cartridge with its ROM missing (FM-PAC, GM2, FDC): refuse that slot type, naming the file and SHA1 — rec: today the slot silently maps the BIOS (msx.md 5 item 6).
 2. ROM not in `vampier.db` and > 64 KiB: guess the mapper and say so, plus "Choose mapper" per cartridge — rec: translations, hacks and homebrew carry CRCs the DB lacks.
 3. Reset = MSX reset without reload (RAM, SRAM, RTC stay, as MiSTer's); reload only on a changed machine/cartridge/type/mapper or "Restart core" — rec: instant Reset; today every Reset reloads.
