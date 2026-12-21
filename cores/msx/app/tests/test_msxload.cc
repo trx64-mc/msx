@@ -213,9 +213,9 @@ static Run do_load(const Setup &st, uint32_t budget, bool via_load = false)
     rq.bitstream = st.bs;
     rq.cart_typ[0] = st.typ[0];
     rq.cart_typ[1] = st.typ[1];
-    rq.mem_limit = 0x2000000;
+    rq.mem_limit = 0x03EFF000 - 0x02000000;      // msxapp's SYS_LIMIT
     Sources src{};
-    pc_rewind(&mp);
+    for (g_si.size = 512u << 10; g_si.size < (4u << 20) && !pc_rewind(&mp); g_si.size *= 2) {}      // the stand-in ROM the definition needs, as test_machine_app tries
     src.machine = { &mp, (uint32_t)msxpack::writer_size(&g_mw), [](void *c) { return pc_rewind(c); }, pc_read };
     if (st.have_fw) {
         pc_rewind(&fp);
@@ -281,11 +281,12 @@ static void run_media_tests()
     const uint32_t NM = msxpack::machine_count();
     CHECK(NM == 252);
     // the machines of the msx bitstream: which have one cartridge slot, which two
-    std::vector<uint32_t> own;
+    std::vector<uint32_t> own, own2;
     uint32_t two = NM, one = NM;
     for (uint32_t i = 0; i < NM; i++) {
         msxpack::MachineInfo mi;
         msxpack::machine_info(i, &mi);
+        if (mi.bitstream == 2) own2.push_back(i);
         if (mi.bitstream != 1) continue;
         own.push_back(i);
         Setup st;
@@ -295,7 +296,7 @@ static void run_media_tests()
         if (r.r.cart_slots == 3 && two == NM) two = i;
         if (r.r.cart_slots == 1 && one == NM) one = i;
     }
-    CHECK(own.size() == 131);
+    CHECK(own.size() == 131 && own2.size() == 121);
     CHECK(two != NM);
     printf("     msx machine with both slots: %u, with slot A only: %u\n", two, one);
 
@@ -449,6 +450,56 @@ static void run_media_tests()
     printf("     machines whose own FDC dropped the FDC cartridge: %u, ROM cartridges walked: %u\n", dropped, with_how);
     CHECK(dropped > 0 && with_how > 100 && bad_how == 0);
 
+    // cart_slots against the machine definitions: the slots whose XML names a <cart>A</cart> / <cart>B</cart> (every machine of both bitstreams)
+    {
+        uint32_t checked = 0, bad = 0, a_only = 0, none = 0;
+        for (uint32_t i = 0; i < NM; i++) {
+            msxpack::MachineInfo mi;
+            msxpack::machine_info(i, &mi);
+            std::ifstream xf(std::string("cores/msx/app/data/msx_mister/tools/CreateMSXpack/Computer/") + mi.id + ".xml");
+            std::stringstream xs;
+            xs << xf.rdbuf();
+            const std::string x = xs.str();
+            const uint8_t want = (x.find("<cart>A</cart>") != std::string::npos ? 1 : 0) | (x.find("<cart>B</cart>") != std::string::npos ? 2 : 0);
+            Setup st;
+            st.index = i;
+            st.bs = mi.bitstream;
+            const Run r = do_load(st, 0);
+            checked++;
+            bad += x.empty() || r.err != ERR_NONE || r.r.cart_slots != want;
+            a_only += want == 1;
+            none += want == 0;
+        }
+        printf("     cart_slots equal to the XML for %u machines (%u with slot A only, %u without a slot)\n", checked, a_only, none);
+        CHECK(checked == 252 && bad == 0 && a_only == 25 && none == 2);
+    }
+    // the largest machines with two 8 MiB cartridges (the most the app accepts) fit the system memory below the hand-over page
+    {
+        uint32_t worst = 0, worst_i = 0;
+        for (uint32_t i = 0; i < NM; i++) {
+            msxpack::MachineInfo mi;
+            msxpack::machine_info(i, &mi);
+            Setup st;
+            st.index = i;
+            st.bs = mi.bitstream;
+            const Run r = do_load(st, 0);
+            if (r.r.ram_end > worst) { worst = r.r.ram_end; worst_i = i; }
+        }
+        Setup st;
+        st.index = worst_i;
+        st.bs = 2;
+        st.typ[0] = st.typ[1] = CART_TYP_ROM;
+        st.rom[0].b.assign(8u << 20, 0);
+        st.rom[1].b.assign(8u << 20, 0);
+        st.cfg[0] = st.cfg[1] = 50;
+        const Run r = do_load(st, 0);
+        printf("     largest machine %u: %u bytes; with two 8 MiB cartridges: %s, memory used %u\n", worst_i, worst, error_text(r.err), r.r.ram_end);
+        CHECK(r.err == ERR_NONE && r.r.ram_end < 0x03EFF000 - 0x02000000);
+        st.rom[0].b.assign(16u << 20, 0);                                // 16 MiB each (the loader's own limit) does not fit, and says so
+        st.rom[1].b.assign(16u << 20, 0);
+        CHECK(do_load(st, 0).err == ERR_NO_MEMORY);
+    }
+
     // rom_cfgs against cart_device.json (ids >= 20, without Yamanooto)
     {
         std::ifstream jf("cores/msx/app/data/msx_mister/tools/CreateMSXpack/cart_device.json");
@@ -475,11 +526,12 @@ static void run_media_tests()
     // L9 stepped = one-shot
     {
         uint32_t checked = 0, bad = 0, not_one = 0, errs = 0;
-        for (int variant = 0; variant < 2; variant++) {
-            for (uint32_t i : own) {
+        for (int variant = 0; variant < 4; variant++) {           // 0, 1: the msx machines empty / with ROMs; 2, 3: the msx2 machines
+            for (uint32_t i : variant >= 2 ? own2 : own) {
                 Setup s;
                 s.index = i;
-                if (variant) {
+                s.bs = variant >= 2 ? BS_MSX2 : BS_MSX1;
+                if (variant & 1) {
                     s.typ[0] = s.typ[1] = CART_TYP_ROM;
                     s.rom[0].b = gs[3].rom;
                     s.rom[1].b = gs[0].rom;
@@ -494,7 +546,7 @@ static void run_media_tests()
             }
         }
         printf("     %u loads compared, %u with an error, %u took more than one step\n", checked, errs, not_one);
-        CHECK(bad == 0 && checked == 2 * own.size() && errs < 10 && not_one > 100);
+        CHECK(bad == 0 && checked == 2 * (own.size() + own2.size()) && errs == 0 && not_one == checked);
         // budgets, on a machine with two cartridges and bigger ROMs
         Setup s = base;
         s.rom[0].b = make_rom(1 << 20, stores_to({0x6000, 0x7000, 0x77FF}, 3));
@@ -590,7 +642,7 @@ static void run_media_tests()
         rq.cart_typ[1] = CART_TYP_EMPTY;
         rq.cart_cfg[0] = rq.cart_cfg[1] = CFG_AUTO;
         rq.guess = true;
-        rq.mem_limit = 0x2000000;
+        rq.mem_limit = 0x03EFF000 - 0x02000000;      // msxapp's SYS_LIMIT
         Blob rom = s.rom[0], none;
         MemH mh;
         Sources src{};
