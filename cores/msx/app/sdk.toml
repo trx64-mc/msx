@@ -7,12 +7,12 @@
 [app]
 name = "msx"
 # TOML A: the core's own (gateware.toml) and the blocks of the SDK's gateware/host.toml that the base's drivers name on a large core of the host
-# top: the host's mode register (cart_regs), the ICAP loader (the way back to the host menu, MultiCore's hand-over contract section 7), the
-# partition block (the loader's decouple; MultiCore's large cores name it too) and the host's master volume and tone (audio_master). No drive,
+# top: the host's mode register (cart_regs), the ICAP loader (the way back to the host menu, MultiCore's hand-over contract section 7) and the
+# host's master volume and tone (audio_master); the SDK's host.toml has no partition block since 0.6.8 (MultiCore T284). No drive,
 # cartridge or IEC block: the base runs no drive, cartridge, REU or command interface probe in this app.
 toml_a = "gateware.toml"
 base_toml_a = "host.toml"
-base_blocks = ["cart_regs", "icap_id", "icap_data", "icap_enable", "icap_count", "partition", "audio_master"]
+base_blocks = ["cart_regs", "icap_id", "icap_data", "icap_enable", "icap_count", "audio_master"]
 
 # A small core is sized small (python3 tools/app_build.py table in the SDK lists every key and its default)
 [sizes]
