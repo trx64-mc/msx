@@ -19,8 +19,9 @@ store = "MSX Settings"
 min_contract = 1
 reset_ms = 20
 hooks = "msx"             # the code of the core is the library msx (lib/msx.cc): it exports the core hooks
-caps = []                     # no drive, no cartridge, no medium of the core's own: the machine runs from power-up
-service_op = "msxkbd.poll"    # the C64 keyboard (lib/msxkbd.cc): read and typed into the matrix every 5 ms while the machine runs
+caps = []                     # board capabilities of the base (iec, drive_a ...): the core asks for none; its media are the [mount] slots and the [sector_media] units below, served by the library msx
+service_op = "msxkbd.poll"    # the C64 keyboard (lib/msxkbd.cc): read and typed into the matrix every 5 ms while the machine runs. It does not run the base's media.poll: the library's poll msx.poll
+                              # (lib/msx.cc, declared in its record, every 5 ms, also while the menu freezes the machine) does: the disk mailbox, the USB keyboard's key events, the idle sync
 service_period_ms = 5
 
 # 576 x 576 at scale 1, centred on 1920 x 1080: x0 = (1920 - 576 * width_factor(4, 3, 1) = 576) / 2 = 672, y0 = (1080 - 576) / 2 = 252. x0/y0 beyond that centre are
@@ -66,6 +67,48 @@ values = ["PAL (50 Hz)", "NTSC (60 Hz)", "PAL-60 (60 Hz)"]
 when = "live"
 apply = "msx.set_system"
 
+# ---- the cartridge slots: what sits in them (a ROM file, or a firmware cartridge of the base type). Applied at a reset: msxapp::needs_load decides whether the machine is loaded again
+# (lib/msxapp.cc). The values are in the order of the cart_typ_t table of lib/msx.cc (slot_typ), upstream's lists of msx_config.sv without the types that are out of this core
+[[core_setting]]
+key = "Slot 1"
+group = "cartridges"
+values = ["Cartridge file", "FDC", "SCC", "SCC+", "FM-PAC", "MegaSCC+ 1MB", "GameMaster2", "Empty"]
+when = "reset"
+apply = "msx.slot_type_1"
+
+[[core_setting]]
+key = "Slot 2"
+group = "cartridges"
+values = ["Cartridge file", "SCC", "SCC+", "FM-PAC", "MegaSCC+ 2MB", "MegaRAM ASCII-8K 1MB", "MegaRAM ASCII-16K 2MB", "Empty"]
+when = "reset"
+apply = "msx.slot_type_2"
+
+# the battery RAMs are written when dirty at the menu's opening (and at Reset, eject, Return to host, power-off whatever this says)
+[[core_setting]]
+key = "Autosave battery RAM"
+group = "cartridges"
+values = ["Off", "On"]
+default = 1
+when = "live"
+apply = "msx.nv_autosave"
+
+# ---- the disks: a disk whose file cannot be written is write protected anyway; this protects a writable one too (the read-only bit of the DISK block, DISK +1)
+[[core_setting]]
+key = "Write protect A"
+group = "disks"
+values = ["Off", "On"]
+default = 0
+when = "live"
+apply = "msx.disk_wp_a"
+
+[[core_setting]]
+key = "Write protect B"
+group = "disks"
+values = ["Off", "On"]
+default = 0
+when = "live"
+apply = "msx.disk_wp_b"
+
 # ---- tasks
 [[task]]
 label = "Save picture to file"
@@ -75,6 +118,59 @@ op = "msx.save"
 label = "Reset"
 op = "machine.cold_reset"
 closes_menu = true
+
+# the cartridges: the mapper of a ROM file (a list of the configurations), eject (the save of the slot is written, the slot emptied, the machine loads without it)
+[[task]]
+label = "Cartridge 1: choose mapper"
+op = "msx.cart_mapper_1"
+
+[[task]]
+label = "Cartridge 2: choose mapper"
+op = "msx.cart_mapper_2"
+
+[[task]]
+label = "Eject cartridge 1"
+op = "msx.cart_eject"
+bind = [ { arg = "slot", int = 0 } ]
+closes_menu = true
+
+[[task]]
+label = "Eject cartridge 2"
+op = "msx.cart_eject"
+bind = [ { arg = "slot", int = 1 } ]
+closes_menu = true
+
+# the save images of the battery RAMs of the cartridges and the machine (writes the three owners now, dirty or not)
+[[task]]
+label = "Save battery RAM now"
+op = "msx.nv_save"
+
+# the disks: eject drains the queue of written sectors first; a new image is a blank MSX-DOS disk in the folder chosen, put into drive A at once
+[[task]]
+label = "Eject drive A"
+op = "msx.disk_eject"
+bind = [ { arg = "unit", int = 0 } ]
+
+[[task]]
+label = "Eject drive B"
+op = "msx.disk_eject"
+bind = [ { arg = "unit", int = 1 } ]
+
+[[task]]
+label = "Create blank 720 KB disk"
+op = "msx.disk_create"
+bind = [ { arg = "name", text = true }, { arg = "kb", int = 720 } ]
+ask = "Name of the new disk"
+ask_state = "msx.disk_suggest"
+pick_dir = true
+
+[[task]]
+label = "Create blank 360 KB disk"
+op = "msx.disk_create"
+bind = [ { arg = "name", text = true }, { arg = "kb", int = 360 } ]
+ask = "Name of the new disk"
+ask_state = "msx.disk_suggest"
+pick_dir = true
 
 # ---- the keyboard (lib/msxkbd.cc, rtl/own/keyboard.sv): the C64 keyboard is read by the application; the settings say how it types and which kana
 # arrangement the PSG shows (option [94:93] of the status word)
@@ -128,3 +224,130 @@ hid = [
   0x34, 0x0C, 0x59, 0x5B
 ]
 mod = [ 0x31, 0x30, 0x32, 0x5B, 0x31, 0x30, 0x32, 0x59 ]
+
+# ---- the media: the two cartridge slots (the [mount] list below) and the two drives (the units of [sector_media]). The state is the row's text, empty when there is nothing in it
+[[media]]
+name = "Cartridge 1"
+state = "msx.cart1"
+eject_op = "msx.cart_eject"
+eject_bind = [ { arg = "slot", int = 0 } ]
+exts = ".rom,.mx1,.mx2"
+mount = "Insert in slot 1 and reset"
+mounted_tasks = "Cartridge 1: choose mapper"
+eject_closes = true
+
+[[media]]
+name = "Cartridge 2"
+state = "msx.cart2"
+eject_op = "msx.cart_eject"
+eject_bind = [ { arg = "slot", int = 1 } ]
+exts = ".rom,.mx1,.mx2"
+mount = "Insert in slot 2 and reset"
+mounted_tasks = "Cartridge 2: choose mapper"
+eject_closes = true
+
+[[media]]
+name = "Drive A"
+state = "msx.disk_a"
+eject_op = "msx.disk_eject"
+eject_bind = [ { arg = "unit", int = 0 } ]
+exts = ".dsk"
+mount = "Insert in drive A and reset"
+empty_tasks = "Create blank 720 KB disk,Create blank 360 KB disk"
+
+[[media]]
+name = "Drive B"
+state = "msx.disk_b"
+eject_op = "msx.disk_eject"
+eject_bind = [ { arg = "unit", int = 1 } ]
+exts = ".dsk"
+mount = "Insert in drive B"
+
+# ---- the file types. A cartridge is loaded as a job ("Loading <file> nn%", <- cancels): the machine and both slots go in while it is held, then the saves of the slot's ROM and the machine
+# (lib/msxapp.cc). A disk is mounted by msx.disk_mount: the size must be one of the four of the DISK block, the read-only bit is set from the file and the drive's setting first; "and reset" starts
+# the machine over, which boots the disk
+[[filetype]]
+ext = ".rom"
+  [[filetype.action]]
+  label = "Insert in slot 1 and reset"
+  op = "msx.cart_insert"
+  bind = [ { arg = "path", file = true }, { arg = "slot", int = 0 } ]
+  job = true
+  closes_menu = true
+  [[filetype.action]]
+  label = "Insert in slot 2 and reset"
+  op = "msx.cart_insert"
+  bind = [ { arg = "path", file = true }, { arg = "slot", int = 1 } ]
+  job = true
+  closes_menu = true
+
+[[filetype]]
+ext = ".mx1"
+  [[filetype.action]]
+  label = "Insert in slot 1 and reset"
+  op = "msx.cart_insert"
+  bind = [ { arg = "path", file = true }, { arg = "slot", int = 0 } ]
+  job = true
+  closes_menu = true
+  [[filetype.action]]
+  label = "Insert in slot 2 and reset"
+  op = "msx.cart_insert"
+  bind = [ { arg = "path", file = true }, { arg = "slot", int = 1 } ]
+  job = true
+  closes_menu = true
+
+[[filetype]]
+ext = ".mx2"
+  [[filetype.action]]
+  label = "Insert in slot 1 and reset"
+  op = "msx.cart_insert"
+  bind = [ { arg = "path", file = true }, { arg = "slot", int = 0 } ]
+  job = true
+  closes_menu = true
+  [[filetype.action]]
+  label = "Insert in slot 2 and reset"
+  op = "msx.cart_insert"
+  bind = [ { arg = "path", file = true }, { arg = "slot", int = 1 } ]
+  job = true
+  closes_menu = true
+
+[[filetype]]
+ext = ".dsk"
+  [[filetype.action]]
+  label = "Insert in drive A and reset"
+  op = "msx.disk_mount"
+  bind = [ { arg = "path", file = true }, { arg = "unit", int = 0 }, { arg = "reset", int = 1 } ]
+  closes_menu = true
+  [[filetype.action]]
+  label = "Insert in drive A"
+  op = "msx.disk_mount"
+  bind = [ { arg = "path", file = true }, { arg = "unit", int = 0 }, { arg = "reset", int = 0 } ]
+  [[filetype.action]]
+  label = "Insert in drive B and reset"
+  op = "msx.disk_mount"
+  bind = [ { arg = "path", file = true }, { arg = "unit", int = 1 }, { arg = "reset", int = 1 } ]
+  closes_menu = true
+  [[filetype.action]]
+  label = "Insert in drive B"
+  op = "msx.disk_mount"
+  bind = [ { arg = "path", file = true }, { arg = "unit", int = 1 }, { arg = "reset", int = 0 } ]
+
+# the cartridge slots of the core's own code (the hooks slot_spec, slot_mount, slot_eject of lib/msx.cc): the base stores them for "Persist medium mounts" and the media sets
+[mount]
+names = ["Cart 1", "Cart 2"]
+
+# the two drives: the base's sector server over the DISK block (rtl/own/msx_secbuf.sv: units at 0x100 and 0x108, FEATURES 0x110 b0 = the size in sectors, the mailbox at 0x114 / 0x118 / 0x11C with
+# the tag in b7:4 of the status, the staging sector at 0x00B10000 of the DDR2 window). The disks' ro bit is DISK +1, which the base never writes: lib/msx.cc does
+[sector_media]
+prefix = "DSK"
+nunits = 2
+mount_reg = 0x100
+mount_step = 8
+feat_reg = 0x110
+feat_sectors = 1
+mbox_status = 0x114
+mbox_lba = 0x118
+mbox_done = 0x11C
+stage_off = 0x00B10000
+idle_sync_ms = 1000
+done_tag_mask = 0xF0
