@@ -73,6 +73,7 @@ struct App {
     msxnv::Cfg nv;
     char nvpath[3][MAX_PATH];
     bool nv_valid;
+    unsigned nv_failed;                     // owners (bit o) whose save failed: msxnv cleared their DIRTY bit, so the app remembers them and retries
     // D3: what the last good load was made of
     struct Fingerprint {
         bool valid;
@@ -153,8 +154,8 @@ int load_end(App *a, char *msg, int msglen);
 
 // ---- the saves of the last good load
 // Writes the owners of `which` (bit 0 machine, 1 slot A, 2 slot B) that are present; 0 also when there is nothing to do (no load yet, no file system). which = msxnv::dirty() for the autosave and
-// media_flush, 7 for the task. -1 with a text in msg.
+// media_flush, 7 for the task. Owners whose save failed earlier are retried with it. -1 with a text in msg (one owner failing does not stop the others).
 int nv_save(App *a, unsigned which, char *msg, int msglen);
-bool nv_pending(App *a);                    // some owner is dirty
+bool nv_pending(App *a);                    // some owner is dirty or a save failed and waits for its retry
 
 }  // namespace msxapp
