@@ -7,11 +7,13 @@
 //   <home>/roms/<openMSX file name>      a ROM of the machine; then <other>/roms/<name> (the other MSX core's folder beside this one, 4.4: one ROM set serves both cores)
 //   <home>/vampier.db                    the mapper database (record 8 installs it; the cartridges need it, a machine does not)
 //   <home>/machine.sel                   the machine chosen, as its id ("Vendor/Name"): one line
-// Not here (later packages, see docs/handover/m1-app.md): the SHA1 index and "SHA1 differs" (WP9b: Io::find gets the SHA1 already), cartridges (WP11), disks (R4a/R4b), device
-// RAM saves (R2), cassette (WP13).
+// Also here (docs/handover/media-plan.md 3.1, 3.2 M4): the two cartridge slots (a ROM file or a firmware cartridge, the mapper chosen or guessed), what the load asks of msxload for
+// them, the save images (msxnv) loaded under the reset hold and written back, and the decision whether a reset needs a load at all.
+// Not here (later packages, see docs/handover/m1-app.md): the SHA1 index and "SHA1 differs" (WP9b: Io::find gets the SHA1 already), disks (R4a/R4b: msxdisk, msx.cc), cassette (WP13).
 #pragma once
 #include <stdint.h>
 #include "msxload.h"
+#include "msxnv.h"
 #include "msxpack.h"
 
 namespace msxapp {
@@ -24,11 +26,23 @@ struct Env {
     const char *home;                       // the core's folder ("<dir>/msx"), "" when the core was not started from a .cor
     const char *other;                      // the other MSX core's folder, "" when there is none
     int bitstream;                          // msxload::BS_MSX1 or BS_MSX2: what the VARIANT register says
+    const msxnv::Files *fs;                 // the save images' files; null = no saves (a host test without them)
+    const msxnv::Regs *nv;                  // the NV block and system memory for msxnv; null = no saves
 };
 
 enum { MAX_PATH = 200, MAX_TOKENS = 64, MAX_MISSING = 8, ROWS_BYTES = 28 * 1024, STATUS_BYTES = 240 };
 // system memory in the app's DDR2 window (3.2): the machine's address 0 is DDR2 0x02000000, the window starts at 0x01000000; R1's limit is the hole below the hand-over page
 enum { SYS_BASE = 0x01000000, SYS_LIMIT = 0x03EFF000 - 0x02000000 };
+
+// A cartridge slot (A = 0, B = 1). typ is a cart_typ_t: CART_TYP_ROM = the file in path, CART_TYP_EMPTY, or a firmware cartridge. The path is kept while another type is chosen. cfg is
+// msxload::CFG_AUTO or the mapper chosen (msxload::rom_cfgs ids); how is msxload::How of the last load (HOW_NONE before one).
+struct Slot {
+    uint8_t typ;
+    char path[MAX_PATH];
+    uint8_t cfg;
+    uint8_t how;
+};
+enum { MAX_ROM_BYTES = 8 * 1024 * 1024, MAPPER_ROWS_BYTES = 2048 };
 
 struct App;
 struct PackCtx {
@@ -51,6 +65,30 @@ struct App {
     char rows[ROWS_BYTES];
     uint32_t rows_for;                      // the machine the rows were made for (0xFFFFFFFF: not made)
     char status[STATUS_BYTES];              // the last load's answer: "" before the first, "Loaded ..." or the reason it failed
+
+    // the cartridges
+    Slot slot[2];
+    char maprows[MAPPER_ROWS_BYTES];
+    // the saves of the last good load: what msxnv was told then, and the paths (owner 0 machine, 1 slot A, 2 slot B; "" = none)
+    msxnv::Cfg nv;
+    char nvpath[3][MAX_PATH];
+    bool nv_valid;
+    // D3: what the last good load was made of
+    struct Fingerprint {
+        bool valid;
+        uint32_t index;
+        uint8_t typ[2], cfg[2];
+        char path[2][MAX_PATH];
+    } fp, pending;
+    bool force;
+    // the stepped load (load_begin .. load_end)
+    struct SlotCtx { App *app; int slot; } sctx[2];
+    msxload::Bus ubus, wbus;                // the caller's bus; the one msxload gets (the app's after_reset in it)
+    msxload::Sources lsrc;
+    msxload::Request lrq;
+    bool loading;
+    uint32_t load_index;
+    char nvmsg[160];                        // what the saves said at after_reset ("" = fine)
 };
 
 void init(App *a, const Env &env);
@@ -77,5 +115,46 @@ int prepare(App *a, uint32_t index, const msxload::Mem &mem, msxload::Sources *s
 // is the caller's). Not 0: nothing of the machine runs; the reason is in msg (and a.status); CTRL b2 is clear again and b0 stays set. A machine of the other bitstream is refused before
 // the machine is touched.
 int load(App *a, uint32_t index, const msxload::Bus &bus, const msxload::Mem &mem, char *msg, int msglen);
+
+}  // namespace msxapp
+
+namespace msxapp {
+
+// ---- the cartridge slots (3.1). s is 0 (slot A, "Slot 1" / "Cartridge 1") or 1 (slot B). Nothing here loads: the next load takes them.
+// The firmware types a slot offers (4.2, decision 1 of 2026-12-18): A: file, FDC, SCC, SCC+, FM-PAC, MegaSCC+ 1MB, GameMaster2, empty; B: file, SCC, SCC+, FM-PAC, MegaSCC+ 2MB, MegaRAM ASCII-8K
+// 1MB, MegaRAM ASCII-16K 2MB, empty. A type the slot does not offer: false.
+bool set_slot_type(App *a, int s, uint8_t typ);
+// A ROM file in the slot (typ becomes CART_TYP_ROM, cfg CFG_AUTO); "" = the slot is emptied (CART_TYP_EMPTY). Refused, with the reason in msg: no such file, an empty file, more than MAX_ROM_BYTES.
+bool set_cart(App *a, int s, const char *path, char *msg, int msglen);
+// The mapper of the file in the slot: CFG_AUTO or an id of msxload::rom_cfgs. false for another id, or a slot with no ROM file.
+bool set_mapper(App *a, int s, uint8_t cfg);
+// The row of the slot for the menu: "game.rom (KonamiSCC, database)", "FM-PAC", "empty"; cut to n - 1; returns the length.
+int slot_label(const App *a, int s, char *buf, int n);
+// The spec the base stores for a mounted cartridge: "<mapper name> <path>" when the mapper was chosen, else "<path>"; "" for a slot without a ROM file. slot_parse reads it back (store only: it
+// stats the file for the size limit like set_cart) and returns 0, or -1 with the reason in msg.
+int slot_spec(const App *a, int s, char *buf, int n);
+int slot_parse(App *a, int s, const char *spec, char *msg, int msglen);
+// ask_list rows "id TAB name LF" of the mappers of the file in slot s, "Auto" first (id 255); the current one is not marked here.
+const char *mapper_rows(App *a, int s);
+
+// ---- D3: Reset is the machine's own unless one of these changed
+// false when machine `index` and the slots equal the last good load (and force_reload was not called): a reset needs no load.
+bool needs_load(App *a, uint32_t index);
+void force_reload(App *a);                  // "Restart core"; also what a failed load leaves behind
+
+// ---- the load in steps (the walk of msxload::load_step, the saves after the reset under load_end)
+// The same sequence as load(), for machine `index` and the slots. begin: prepare, the request from the slots (a missing firmware ROM is refused naming file and SHA1, D1), msxload::load_begin.
+// 0 on success; the bus and the memory must stay valid until load_end. step: msxload::LOAD_MORE while there is more, 0 when the walk is done, else an error (text in msg, CTRL b2 cleared). end:
+// tables, handshake, the saves (msxnv::load from after_reset), INVAL; 0 = loaded (CTRL b0 still set, the release is the caller's); the saves' trouble and a cartridge that is not there go into the
+// status text but do not fail the load. After an error the next needs_load answers true.
+int load_begin(App *a, uint32_t index, const msxload::Bus &bus, const msxload::Mem &mem, char *msg, int msglen);
+int load_step(App *a, uint8_t *pct, char *msg, int msglen);
+int load_end(App *a, char *msg, int msglen);
+
+// ---- the saves of the last good load
+// Writes the owners of `which` (bit 0 machine, 1 slot A, 2 slot B) that are present; 0 also when there is nothing to do (no load yet, no file system). which = msxnv::dirty() for the autosave and
+// media_flush, 7 for the task. -1 with a text in msg.
+int nv_save(App *a, unsigned which, char *msg, int msglen);
+bool nv_pending(App *a);                    // some owner is dirty
 
 }  // namespace msxapp
