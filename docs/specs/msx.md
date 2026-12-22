@@ -9,7 +9,7 @@ https://github.com/MiSTer-devel/MSX_MiSTer, the MiSTer stuff."
 
 **What this repository is:**
 - A fork of `trx64-mc/core-example`, like `Jondalar/TRX64U-MC-GameBoy`. It was set up on 2026-12-17 as a clone of core-example main
-  `c7ab838` in `~/Development/TRX64U-MC-MSX`, with the remote `upstream`. The GitHub repository `Jondalar/TRX64U-MC-MSX` exists since 2026-12-17 (public, empty until the first push); there is no `origin` remote set yet.
+  `c7ab838` in `~/Development/TRX64U-MC-MSX`, with the remote `upstream`. The GitHub repository was `Jondalar/TRX64U-MC-MSX` (public, 2026-12-17) and is `trx64-mc/msx` since 2026-12-22 (section "Move to trx64-mc").
 - It is a test project for the SDK and the fork kit (MultiCore T321). Whatever the SDK or core-example lacks is reported to MultiCore
   as an issue, or built there on a branch that the MultiCore coordinator reviews and pushes, as the GameBoy session does.
 
@@ -201,7 +201,7 @@ Background the answer rests on:
 - The HitBits and every other machine load the user's ROM files from `roms/`.
 - A missing file is named. There is no silent fall-back to C-BIOS.
 
-**Q4 Repository.** Alex: "ja" [yes]. `Jondalar/TRX64U-MC-MSX`, public, created 2026-12-17 (empty until the first push).
+**Q4 Repository.** Alex: "ja" [yes]. `Jondalar/TRX64U-MC-MSX`, public, created 2026-12-17; moved to `trx64-mc/msx` on 2026-12-22 (Alex).
 
 **Q5 Japanese keyboards.** Alex: "Nur USB" [USB only]. The KANA key on the USB keyboard only; no C64-keyboard mapping for it.
 
@@ -276,6 +276,13 @@ In the order the work needs them, one question at a time; decided ones say so in
   - Both are the same as in the GameBoy fork.
   - The builder's fine-grained tokens T1 `BUILDS_UPLOAD_TOKEN` and T2 `SRC_API_TOKEN` are extended to the repository (token values unchanged).
 - **Builder:** the row `msx` (variables `MX_`, caches `/cache/msx/{bit,runs,trx}`, key code list `pull/keycode-mx.txt`) is live on `TREX/trx64mc-builder` `main` `1ba07f6`. `pull/run_tests.sh`: 228 tests green.
+
+**Move to trx64-mc, 2026-12-22 (Alex).** GitHub transfer of `Jondalar/TRX64U-MC-MSX` to `trx64-mc/msx`, as the organization's other cores.
+- Branches, releases (all `bit-*` entries) and run history moved along; the old address forwards.
+- Vivado runs on the organization's rented Hetzner server: `trx64.toml` `[vivado] host = "ephemeral"`, the organization's `HCLOUD_TOKEN`,
+  `EPH_APP_ID` and `EPH_APP_KEY`, the hourly server sweep on. The host is not in the bitstream key, so no key moved. No Vivado run there yet.
+- The builder setup above is history: the App `trx64-builder` is not installed in the organization, the environment `bitstreams` is unused.
+  `main` still says `host = "builder"` until `m1` is merged.
 
 **Step 1 (fork path), 2026-12-17.**
 - `tools/new_core.py msx --name "MSX" --four-cc MSXC`: `cores/msx` (ID register `MSXC`), the five documents rendered for this repository; `layer2_ports.py check msx`: 247 ports.

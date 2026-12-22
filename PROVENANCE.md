@@ -1,6 +1,6 @@
 # Provenance of MSX
 
-Where the files of [Jondalar/TRX64U-MC-MSX](https://github.com/Jondalar/TRX64U-MC-MSX) come from.
+Where the files of [trx64-mc/msx](https://github.com/trx64-mc/msx) come from.
 
 | Path | Source |
 |---|---|

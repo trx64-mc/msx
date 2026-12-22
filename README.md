@@ -8,7 +8,7 @@ reads `MSXC`.
 ## Get it
 
 The pipeline publishes `msx.cor` as the pre-release `msx-<sha8>` of every push to `main`
-([releases](https://github.com/Jondalar/TRX64U-MC-MSX/releases)). Copy it to `cores/` on the USB stick or the SD card and start it from the MultiCore
+([releases](https://github.com/trx64-mc/msx/releases)). Copy it to `cores/` on the USB stick or the SD card and start it from the MultiCore
 host menu. `manifest.json` and `SHA256SUMS` beside it give its SHA-256.
 
 ## Build

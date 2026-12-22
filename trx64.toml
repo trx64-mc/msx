@@ -3,7 +3,7 @@
 # A key left out takes the default of tools/trx64cfg.py; `python3 tools/trx64cfg.py json` shows the whole configuration, `check` checks it.
 
 [fork]
-name = "TRX64U-MC-MSX"
+name = "msx"
 # the cores the pipeline builds, each cores/<id>/core.toml; a fork lists its own core and may drop "example" (keep its folder: it is upstream's)
 cores = ["msx", "msx2"]
 
@@ -19,7 +19,7 @@ publish_refs = ["main"]
 # with ci/bits.py publish), local = a self-hosted runner (runners/local/, docs/upstream/runner-local.md), ephemeral = a rented server
 # (ci/ephemeral/, docs/upstream/runner-ephemeral.md), builder = the maintainer's builder by its row of this repository (D17,
 # docs/upstream/pipeline.md "Vivado host builder")
-host = "builder"
+host = "ephemeral"
 runner_label = "trx64-vivado"
 image = "vivado-env:2024.1"
 # GitHub numeric user ids whose own pushes start Vivado without the approval of the environment `vivado`
