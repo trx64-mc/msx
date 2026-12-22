@@ -282,7 +282,11 @@ In the order the work needs them, one question at a time; decided ones say so in
 - Vivado runs on the organization's rented Hetzner server: `trx64.toml` `[vivado] host = "ephemeral"`, the organization's `HCLOUD_TOKEN`,
   `EPH_APP_ID` and `EPH_APP_KEY`, the hourly server sweep on. The host is not in the bitstream key, so no key moved. No Vivado run there yet.
 - The builder setup above is history: the App `trx64-builder` is not installed in the organization, the environment `bitstreams` is unused.
-  `main` still says `host = "builder"` until `m1` is merged.
+  The builder's row is off (`msx` out of `SOURCES`, `MX_KEYCODE_REF` deleted).
+
+**First publication, 2026-12-22 (Alex: "gern so, weil dann kann auch mal ein anderer testen").** `m1` goes to `main`; the tag `v0.1.0` releases `msx` and
+`msx2` 0.1.0 and enters them in the registry: `publish = true`, maintainer Jondalar, state experimental, `listed = "test"`. Published before the
+board test of cartridges, disks and saves; the README says so.
 
 **Step 1 (fork path), 2026-12-17.**
 - `tools/new_core.py msx --name "MSX" --four-cc MSXC`: `cores/msx` (ID register `MSXC`), the five documents rendered for this repository; `layer2_ports.py check msx`: 247 ports.
