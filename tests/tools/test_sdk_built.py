@@ -99,7 +99,7 @@ try:
     r = fetch()
     b = built() if r.returncode == 0 else {}
     check(r.returncode == 0 and b.get("sdk_release") == trial_rel and b.get("sdk_version") == "1.0.1" and b.get("source_commit") == "bbbbbbbb"
-          and b.get("sdk_tarball_sha256") == tsha and b.get("base_api") == "4.2" and b.get("sdk_repository") == "Jondalar/trx64mc-builds",
+          and b.get("sdk_tarball_sha256") == tsha and b.get("base_api") == "4.2" and b.get("sdk_repository") == "trx64-mc/sdk-foundation",
           "S2 trial: BUILT.json names the trial %s, not %s (exit %d)" % (trial_rel, pin_rel, r.returncode))
 
     # S4: --path follows the wanted release; a failed fetch leaves nothing usable
@@ -116,8 +116,8 @@ try:
     r = fetch()
 
     # S3: deliver with a fake entry and a fake package, the trial set
-    cid = "example"
-    e = os.path.join(t, "bits", "example-0123456789abcdef")
+    cid = sorted(d for d in os.listdir(os.path.join(w, "cores")) if os.path.isfile(os.path.join(w, "cores", d, "core.toml")))[0]
+    e = os.path.join(t, "bits", cid + "-0123456789abcdef")
     os.makedirs(e)
     open(os.path.join(e, "DONE"), "w").write("fake\n")
     open(os.path.join(e, cid + ".bit"), "wb").write(b"bit")
