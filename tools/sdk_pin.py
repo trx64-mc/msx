@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The SDK by pin (T279.1 D7, P-3): sdk.pin names one SDK release of TRX64U-MultiCore with every hash; nothing of the SDK is in git.
+"""The SDK by pin (T279.1 D7, P-3): sdk.pin names one SDK release of trx64-mc/sdk-foundation with every hash; nothing of the SDK is in git.
 
     python3 tools/sdk_pin.py <release>     write sdk.pin from the release (e.g. sdk-0.6.3-3b30599c): download the tarball, check it
                                            against the release's SHA256SUMS, unpack it and take sdk_version, source_commit, base_api,
@@ -12,7 +12,7 @@
 
 trx64.toml [sdk] release, when set, replaces the pin's release for --fetch (a fork trying a newer SDK before it moves sdk.pin): its
 tarball is checked against that release's SHA256SUMS only, and the run says so. The releases live in the repository sdk_repository
-(MultiCore's builds repository); the download is anonymous (public assets).
+(trx64-mc/sdk-foundation, the SDK's home since MultiCore T334; before it MultiCore's builds repository); the download is anonymous (public assets).
 """
 import hashlib
 import json
@@ -30,7 +30,7 @@ import trx64cfg  # noqa: E402
 
 PIN = os.path.join(ROOT, "sdk.pin")
 SDKDIR = os.path.join(ROOT, ".sdk")
-DEFAULT_REPO = "Jondalar/trx64mc-builds"
+DEFAULT_REPO = "trx64-mc/sdk-foundation"
 KEYS = ["sdk_version", "sdk_release", "sdk_repository", "sdk_tarball", "sdk_tarball_sha256", "source_commit", "base_api", "abi_major",
         "api_headers_sha256", "base_archive_sha256"]
 # VERSION's key -> the pin's
