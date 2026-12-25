@@ -3,7 +3,7 @@
 id           = "msx"
 name         = "MSX"                 # the .cor manifest's name; app/desc.toml [core] name is the same text
 short        = "MSXC"
-version      = "0.1.0"
+version      = "0.2.0"
 # the hash of this folder as tools/new_core.py made it from the example: while it holds, lint warns and the releases say
 # "unchanged example" (T321 S8). Delete the line, or change the core, and the mark is gone.
 template     = "2f4b2d191e149a29bbcc4ac763a94fa49313a64dfd5979d4b5086e26ff707401"

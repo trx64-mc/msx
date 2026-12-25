@@ -5,8 +5,8 @@ Ported from [MSX_MiSTer](https://github.com/MiSTer-devel/MSX_MiSTer).
 
 | Core | Folder | Machines | Version |
 |---|---|---|---|
-| MSX | `cores/msx/` | MSX1 | 0.1.0 |
-| MSX2 | `cores/msx2/` (generated from `cores/msx/`) | MSX2, MSX2+ | 0.1.0 |
+| MSX | `cores/msx/` | MSX1 | 0.2.0 |
+| MSX2 | `cores/msx2/` (generated from `cores/msx/`) | MSX2, MSX2+ | 0.2.0 |
 
 Each core is a large core: its own bitstream, its own `.cor`, its own app. State in the registry: experimental, listed as a test version.
 
