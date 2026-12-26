@@ -19,7 +19,7 @@ Each core is a large core: its own bitstream, its own `.cor`, its own app. State
 | Cartridges, disks, saves | new, not tried on a board yet. **Use copies of your `.dsk` files:** the core writes changes back into the image |
 | Not in yet | tapes (`.cas`), joystick and mouse, the MSX2 clock setting, savestates |
 
-Please report what works and what does not in this repository's issues, with the machine's name and the message on the screen.
+Please report what works and what does not in the [issues of TRX64U MultiCore](https://github.com/Jondalar/TRX64U-MultiCore/issues), not in this repository, with the machine's name and the message on the screen.
 
 ## ROMs
 
