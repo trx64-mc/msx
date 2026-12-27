@@ -20,7 +20,7 @@ sys.path.insert(0, HERE)
 import trx64cfg  # noqa: E402
 
 
-PORTS = (("contract", "layer2_ports.txt"), ("blocks", "host-platform", "large-core-host", "contract", "layer2_ports.txt"))
+PORTS = (("contract", "layer2_ports.txt"), ("blocks", "contract", "layer2_ports.txt"), ("blocks", "host-platform", "large-core-host", "contract", "layer2_ports.txt"))
 
 
 def ports_file():
