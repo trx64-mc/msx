@@ -36,7 +36,8 @@
 #     (make_variant.py), so lever_base is msx2 with both. L1 is open: the flat flow keeps two SCCs, the pass gives the figure with one.
 # Nothing here changes what the flat flow builds, but for the clock groups of a build without jtag (msx_clock_groups); this file is not a key field of ci/keys.py but it is part of cores/msx/ outside app/, sim/, logo/,
 # so a change here moves the key.
-set msx_part  xc7a50tfgg484-1
+set part xc7a50tfgg484-1
+set msx_part  $part
 set msx_id    $::env(TRX_CORE)
 set msx_bdir  $::env(TRX_BUILD)
 set msx_cdir  ../cores/$msx_id
