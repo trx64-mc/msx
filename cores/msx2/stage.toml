@@ -75,6 +75,7 @@ schema = 1
 "host/usb_phy.v" = "blocks/host/usb_phy.v"
 "host/usb_pins.xdc" = "blocks/host/usb_pins.xdc"
 "host/vic_scaler.v" = "blocks/host/vic_scaler.v"
+"tools/build_core.tcl" = "tools/build_core.tcl"
 "tools/vivado_lib.tcl" = "blocks/tools/vivado_lib.tcl"
 "vendor/gideon/LICENSE.txt" = "blocks/gideon/LICENSE.txt"
 "vendor/gideon/VENDOR.md" = "blocks/gideon/VENDOR.md"
