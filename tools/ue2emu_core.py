@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """A core in ue2emu from the core's own files - no script names a core: its app started alone (step 12 of a core lane, tests/coreapp/emu/core_round.sh) or
 under the host app (the host menu lane, tests/hostapp/emu_host.sh).
 
@@ -7,8 +8,8 @@ emulator). The rest comes from the core's .cor (its manifest and its app) and it
 
   tools/ue2emu_core.py profile <core> <cor> <dir>   writes the profile for --core-dir: <dir>/<key>.toml, the core's ue2emu.toml with symbols = "coreapp.elf" in front
                                                     (the ELF of the program the core runs once the host started it, beside the profile). <key> is the name the
-                                                    emulator looks the profile up by: the manifest's id (a large core), else its name (a DFX core). Prints <key>.toml.
-  tools/ue2emu_core.py facts <core> <cor> <dir>     the round host -> core -> menu -> host as shell assignments: kind (dfx|large), cname (the manifest's name), prof
+                                                    emulator looks the profile up by: the manifest's id. Prints <key>.toml.
+  tools/ue2emu_core.py facts <core> <cor> <dir>     the round host -> core -> menu -> host as shell assignments: kind (always large), cname (the manifest's name), prof
                                                     (the profile's file in <dir>, named as by `profile`), ident (the profile's ID word and the description's name, as
                                                     the core app's "[core]" line says them), hold (the menu hotkey's modifier as ue2emu key names, empty when the core
                                                     has no [hotkeys]: its menu opens with the menu button), magic (a large core: its entry, the boot magic the emulator
@@ -70,18 +71,17 @@ def desc_of(core):
 
 
 def checked(core, cor):
-    """The manifest of `cor`, refused when the bundle is not this core's: a large core's id is the core, a DFX core's name the description's."""
+    """The manifest of `cor`, refused when the bundle is not this core's: a large core's id is the core (T284: every core is a large core)."""
     m = manifest(cor)
-    name = desc_of(core).get("core", {}).get("name", "")
-    if m.get("kind") == "large" and m.get("id") != core:
+    if m.get("kind") != "large":
+        raise Error("%s is not a large core (kind %s)" % (cor, m.get("kind")))
+    if m.get("id") != core:
         raise Error("%s is the large core \"%s\", not %s" % (cor, m.get("id"), core))
-    if m.get("kind") != "large" and m["name"] != name:
-        raise Error("%s is the DFX core \"%s\", not %s (\"%s\")" % (cor, m["name"], core, name))
     return m
 
 
 def key_of(m):
-    return m.get("id") or m["name"]
+    return m["id"]
 
 
 def profile(core, cor, out):
@@ -106,9 +106,8 @@ def facts(core, cor, pdir):
     if not os.path.isfile(prof):
         raise Error("no profile %s for the core %s" % (prof, core))
     d = desc_of(core)
-    large = m.get("kind") == "large"
-    out = {"kind": "large" if large else "dfx", "cname": m["name"], "prof": name, "ident": ident_of(open(prof).read(), prof, d), "hold": hold_of(core, d),
-           "magic": "0x%08x" % m.get("app_entry", 0) if large else "", "start_ms": "60000" if large else "30000"}
+    out = {"kind": "large", "cname": m["name"], "prof": name, "ident": ident_of(open(prof).read(), prof, d), "hold": hold_of(core, d),
+           "magic": "0x%08x" % m.get("app_entry", 0), "start_ms": "60000"}
     assignments(out)
 
 

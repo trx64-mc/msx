@@ -7,7 +7,7 @@
 #   ci/keys.sh --data DIR     print the entry <id>-<key> of every core of DIR's trx64.toml [fork] cores, one per line (ci/keys.py --data DIR names)
 #   ci/keys.sh                the same for this tree
 #
-# Only this tree's code runs; DIR is only read (its trx64.toml, core.toml files, tools/sync_manifest.toml and git index). The names must equal those of
+# Only this tree's code runs; DIR is only read (its trx64.toml, core.toml files and git index). The names must equal those of
 # ci/dispatch.py for the same commit (ci/keys.py entry): the builder refuses every entry of a work order it does not compute itself.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

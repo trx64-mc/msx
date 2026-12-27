@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The ports of a core's module layer2_<id> against the host top's contract (blocks/contract/layer2_ports.txt).
+"""The ports of a core's module layer2_<id> against the host top's contract (contract/layer2_ports.txt).
 
     python3 tools/layer2_ports.py decl                     print the port declarations (paste them into a new layer2_<id>.v)
     python3 tools/layer2_ports.py check <core id>          exit 1 when cores/<id>/layer2_<id>.v declares a port the contract has not, lacks
                                                            one, or has another direction, width or signedness (core.toml `layer2_extra`
-                                                           names the ports a core's override of host/top.v adds)
+                                                           names the ports a core's own version of host/top.v adds)
 
 The host top instantiates the module `layer2` with exactly these ports (tools/build_core.sh renames layer2_<id> to layer2), so a core that
 drifts fails here instead of in Vivado.
@@ -19,12 +19,22 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import trx64cfg  # noqa: E402
 
-CONTRACT = os.path.join(ROOT, "blocks", "contract", "layer2_ports.txt")
+
+PORTS = (("contract", "layer2_ports.txt"), ("blocks", "host-platform", "large-core-host", "contract", "layer2_ports.txt"))
+
+
+def ports_file():
+    places = [os.path.join(ROOT, *p) for p in PORTS]
+    path = next((p for p in places if os.path.isfile(p)), None)
+    if not path:
+        raise SystemExit("no port list: " + " or ".join(os.path.relpath(p, ROOT) for p in places))
+    return path
 
 
 def contract():
+    """The host's port list: contract/layer2_ports.txt, or the one of the imported block (a project made with trx64mc-cli init)."""
     res = {}
-    for line in open(CONTRACT):
+    for line in open(ports_file()).read().splitlines():
         if line.startswith("#") or not line.strip():
             continue
         f = line.split()
@@ -46,9 +56,22 @@ def module_ports(path, module):
     txt = open(path).read()
     txt = re.sub(r"//[^\n]*", "", txt)
     txt = re.sub(r"/\*.*?\*/", "", txt, flags=re.S)
-    m = re.search(r"\bmodule\s+%s\b[^(]*\((.*?)\)\s*;" % re.escape(module), txt, re.S)
+    m = re.search(r"\bmodule\s+%s\b\s*" % re.escape(module), txt)
     if not m:
         raise SystemExit("%s: no module %s" % (os.path.relpath(path, ROOT), module))
+    pos = m.end()
+    if txt.startswith("#", pos):                       # a parameter list `#( ... )` before the ports: skipped, its parentheses balanced
+        depth, pos = 0, txt.index("(", pos)
+        while True:
+            depth += {"(": 1, ")": -1}.get(txt[pos], 0)
+            pos += 1
+            if depth == 0:
+                break
+        while txt[pos].isspace():
+            pos += 1
+    m = re.match(r"\((.*?)\)\s*;", txt[pos:], re.S)
+    if not m:
+        raise SystemExit("%s: module %s has no port list" % (os.path.relpath(path, ROOT), module))
     res = {}
     for item in m.group(1).split(","):
         item = " ".join(item.split())
@@ -78,7 +101,7 @@ def check(cid):
     for b in bad:
         print("layer2_%s: %s" % (cid, b))
     if not bad:
-        print("layer2_%s: the %d ports of the contract (version %s)%s" % (cid, len(want), open(os.path.join(os.path.dirname(CONTRACT), "VERSION")).read().strip(),
+        print("layer2_%s: the %d ports of the contract (version %s)%s" % (cid, len(want), open(os.path.join(os.path.dirname(ports_file()), "VERSION")).read().strip(),
                                                                        ", plus %s" % ", ".join(sorted(extra)) if extra else ""))
     return 1 if bad else 0
 

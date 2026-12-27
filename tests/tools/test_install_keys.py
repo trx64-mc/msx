@@ -131,7 +131,7 @@ def unit_keys(td):
         out = subprocess.run(git + ["ls-files", "--"] + keys.specs("t", core), check=True, capture_output=True, text=True).stdout
         return set(out.split())
 
-    plain = {"blocks": ["host"]}
+    plain = {}
     every = files(plain)
     check(keys.install_paths(plain) == () and "cores/t/inst/NOTICE" in every and "cores/t/gen/make.py" in every,
           "I1 without the keys the pathspecs are the old ones: the install folder and the script are in the key's files")
@@ -151,7 +151,7 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         c, err = read(td, "")
         check(err is None and not any(k in c for k in KEYS), "I1 a core.toml without the keys is read, neither set (%s)" % err)
-        check(keys.build_values(c, {}) == keys.build_values(dict(c, install_dir="inst", install_stage="gen/make.py"), {}),
+        check(keys.build_values(c) == keys.build_values(dict(c, install_dir="inst", install_stage="gen/make.py")),
               "I1 the keys move no build value")
     with tempfile.TemporaryDirectory() as td:
         unit_install_dir(td)

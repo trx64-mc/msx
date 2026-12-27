@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # T239.1 D23: the kit the emulator suites need, made in the run from public sources and the core's own files (the repository must not hold ROMs). A directory:
 #   KIT/roms             roms/ of GideonZ/1541ultimate at the commit pinned below (git checks every byte through the commit id). Alone (no --firmware, --cor,
 #                        --core) the kit is this folder only: what a core lane's round needs (tests/coreapp/emu/core_round.sh, UE2EMU_ROMS=KIT/roms)
@@ -9,8 +10,8 @@
 #                        No updater: the scenarios load the apps as ELF and read neither bitstream nor application from the flash, and ue2emu's install
 #                        without --caps runs a 100T with an S25FL128L (no W25Q), which our tester and emulator-test updaters both refuse (T239.1 §5, step 17)
 #   KIT/profiles/<key>.toml  the core's emulator profile cores/<core>/app/ue2emu.toml with symbols = "coreapp.elf" in front, named as ue2emu's --core-dir looks
-#                        it up: the manifest's id (a large core), else its name (a DFX core, VIC-20.toml) (T239.5 D13: tools/ue2emu_core.py profile)
-#   KIT/cors/<core>.cor  this run's .cor of the core (the host finds a partial by its SHA-256 and a large core by its bitstream's, so any .cor of the same core serves)
+#                        it up: the large core's id (T284: every core is a large core; T239.5 D13: tools/ue2emu_core.py profile)
+#   KIT/cors/<core>.cor  this run's .cor of the core (the host finds a large core by its bitstream's SHA-256, so any .cor of the same core serves)
 #
 #   ci/emu_kit.sh KIT [--firmware <hostapp_emu.elf> --cor <core.cor> --core <core>] [--roms DIR] [--roms-tree ID]
 #     --firmware, --cor, --core: all three or none; --core: the core's name (cores/<core>), the .cor must be that core's

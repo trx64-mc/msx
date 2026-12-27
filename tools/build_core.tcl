@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# A core of this repository as a large core (T279.1 P-4, P-6; MultiCore T284 D1): the host top (blocks/host/top.v) and the core's module
+# A core of this repository as a large core (T279.1 P-4, P-6; MultiCore T284 D1): the host top (host/top.v) and the core's module
 # layer2_<id> (renamed to `layer2`, the module top.v instantiates) in ONE design of the XC7A50T: no partition, no out-of-context checkpoint.
 # The flow and the file list are MultiCore's large-core build (cores/vc20/mono/build_mono.tcl of MultiCore f598d1f3b); the difference is
-# where the files come from: tools/build_core.sh stages blocks/ and the core (its overrides on top) in MultiCore's shape, and Vivado runs in
+# where the files come from: tools/build_core.sh stages this repository's files by cores/<id>/stage.toml in MultiCore's shape, and Vivado runs in
 # the stage's host/, so every host file is read by its bare name as MultiCore's host/build.tcl reads it, unedited.
 # A core that needs another flow puts its own cores/<id>/build.tcl next to its core.toml; build_core.sh takes that one first.
 #
@@ -83,7 +83,7 @@ if {[info exists ::env(TRX_RTL)]} { foreach f $::env(TRX_RTL) { lappend rtl $cdi
 set v2008 {}
 if {[info exists ::env(TRX_VHDL2008)] && [string tolower $::env(TRX_VHDL2008)] eq "true"} { set v2008 -vhdl2008 }
 foreach f $rtl {
-  if {[string match *.vhd $f]} { read_vhdl {*}$v2008 -library work $f } elseif {[string match *.sv $f]} { read_verilog -sv $f } else { read_verilog $f }
+  if {[string match *.vhd $f] || [string match *.vhdl $f]} { read_vhdl {*}$v2008 -library work $f } elseif {[string match *.sv $f]} { read_verilog -sv $f } else { read_verilog $f }
 }
 read_verilog $bdir/layer2_mono.v
 
@@ -94,6 +94,8 @@ read_xdc ddr2_pins.xdc
 read_xdc pins.xdc
 read_xdc gtp_pins.xdc
 read_xdc usb_pins.xdc
+# the block sd-fast brings the timing of the SD card pins; sd-slow has no such file and needs none
+if {[file exists sd_pins.xdc]} { read_xdc sd_pins.xdc }
 foreach x [lsort [glob -nocomplain $cdir/*.xdc]] { read_xdc $x }
 
 synth_design -top top -part $part -generic FPGA_TYPE=$fpga_type -include_dirs $inc {*}$synth_defs

@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Build on your machine
 
 One command builds the bitstream, the app and the `.cor` of a core. It uses no GitHub access (scenario S2).
@@ -17,7 +18,7 @@ once into `.sdk/` (`python3 tools/sdk_pin.py --fetch`).
 
 | Step | Linux x86-64 | macOS (arm64) or other |
 |---|---|---|
-| `new_core.py`, `layer2_ports.py`, `trx64cfg.py`, `sdk_pin.py --fetch` | yes | yes: Python 3.8+, git, curl |
+| `layer2_ports.py`, `trx64cfg.py`, `sdk_pin.py --fetch` | yes | yes: Python 3.8+, git, curl |
 | `ci/lint.sh tree`, `ci/lint.sh core:<id>` (stage, menu record, TOML A and B against the SDK, `app_build.py --dry-run`) | yes | yes, no docker: the same Python and git (`shellcheck`, `actionlint` are used when installed) |
 | `ci/bits.py fetch <id>` (a published entry) | yes | yes (a public repository needs no token; `GITHUB_TOKEN` or `GH_TOKEN` lifts the anonymous rate limit) |
 | the app link: `tools/pack_core.sh <id> --app-only`, `--bit` | yes, in the build image (docker) or with a RISC-V compiler on the PATH | only with `riscv32-unknown-elf-g++` on the PATH: a 32-bit RISC-V GCC **with newlib** (the SDK's README, "Requirements"; Homebrew's `riscv64-elf-gcc` has no newlib headers and stops at `stdlib.h`), or docker with the x86-64 build image (not tried on arm64) |
@@ -33,16 +34,19 @@ So on a Mac you can write the core, check it with the lint, fetch a published bi
 tools/build_local.sh mycore
 ```
 
-1. `tools/build_core.sh mycore` runs in your `vivado-env` image. It stages the blocks of `core.toml` and the core (overrides on top) in
-   `build/mycore/stage` and runs Vivado there. Output: `build/mycore/out/` (`mycore.bit`, `timing.rpt`, `utilization.rpt`,
+1. `tools/build_core.sh mycore` runs in your `vivado-env` image. It stages this repository's files
+   (`cores/mycore/stage.toml`, the core's own files) in `build/mycore/stage` and runs Vivado there. Output: `build/mycore/out/` (`mycore.bit`, `timing.rpt`, `utilization.rpt`,
    `route_status.rpt`, `vivado.log`, `wns.txt`). Negative WNS stops the build.
 2. `ci/bits.py stage` puts the bitstream under its key: `build/mycore/entry/mycore-<key>/`.
 3. `tools/pack_core.sh mycore` links the app from the pinned SDK and packs `build/mycore/mycore.cor`, with the files of `core.toml`
-   `install_dir` or `install_stage` when it names one ([layout.md](layout.md#coretoml)). `cor_pack.py check` checks it.
+   `install_dir` or `install_stage` when it names one ([layout.md](https://github.com/trx64-mc/core-example/blob/main/docs/upstream/layout.md#coretoml)). `cor_pack.py check` checks it.
 
 The last lines are the WNS, the `.cor`'s path, its size and its SHA-256.
 
-Options: `--image TAG` (another Vivado image), `--bit FILE` (skip Vivado, pack this bitstream), `--publish` (below).
+A core with `parts = ["t50", "t100"]` runs the steps for each part, the XC7A50T first. The 100T's bitstream is `build/mycore_100t/out/mycore_100t.bit`
+(`tools/build_part.py mycore_100t`), its `.cor` is `build/mycore/mycore_100T.cor`. `--part t50` or `--part t100` builds one of them.
+
+Options: `--part t50|t100`, `--image TAG` (another Vivado image), `--bit FILE` (skip Vivado, pack this bitstream), `--publish` (below).
 
 Single steps:
 
@@ -50,10 +54,11 @@ Single steps:
 |---|---|
 | the stage only, no Vivado | `tools/build_core.sh mycore --stage-only` |
 | Vivado until synthesis | `tools/build_core.sh mycore --stop synth` (inside the image) |
+| the stage or Vivado for the XC7A100T | `python3 tools/build_part.py mycore_100t --stage-only`, without the option inside the image |
 | the app only | `tools/pack_core.sh mycore --app-only` |
-| a published entry by hand, no Vivado | `python3 ci/bits.py fetch mycore --out build/entries` (the release `<prefix>bit-<id>-<key>` of `[releases] repository`, then of upstream), then `tools/pack_core.sh mycore --bit build/entries/<entry>/mycore.bit` |
+| a published entry by hand, no Vivado | `python3 ci/bits.py fetch mycore --out build/entries` (the release `<prefix>bit-<id>-<key>` of `[releases] repository`), then `tools/pack_core.sh mycore --bit build/entries/<entry>/mycore.bit` |
 | the lint of the pipeline | `ci/lint.sh tree`, `ci/lint.sh core:mycore` |
-| the bitstream key | `python3 ci/keys.py mycore` (needs the code-hash libraries: `ci/install_codehash.sh DIR`, then `CODE_HASH_LIBS=DIR`) |
+| the bitstream key | `bash tools/keys.sh mycore` (`ci/keys.py`; the first run installs the code-hash libraries it needs into `build/`) |
 | the keys as the maintainer's builder computes them (Vivado host `builder`) | `ci/keys.sh --data DIR`: every core of the checkout DIR, one entry per line; equal to `ci/keys.py <id>` there |
 | the entry as the maintainer's builder makes it | `CI_BIT_CACHE=DIR ci/builder_bits.sh mycore` inside your `vivado-env` image: `DIR/mycore-<key>/` with `DONE` ([pipeline.md](pipeline.md#vivado-host-builder)) |
 
@@ -80,4 +85,4 @@ that changes only comments, the app or `core.toml`'s version needs no new bitstr
 ## Load the `.cor`
 
 Copy `mycore.cor` to the `cores/` folder of the USB stick or the SD card of the C64 Ultimate or the Ultimate 64 Elite II and start it
-from the MultiCore host menu. See [core-guide.md](core-guide.md) for the way back to the host menu.
+from the MultiCore host menu. See [core-guide.md](https://github.com/trx64-mc/core-example/blob/main/docs/upstream/core-guide.md) for the way back to the host menu.
