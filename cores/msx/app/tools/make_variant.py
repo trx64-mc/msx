@@ -54,7 +54,7 @@ VARIANTS = {
         "pin": ["rtl/own/msx_tcface.sv"],  # added whether or not anything reaches it, and never pruned (WP-R4b, N4 TC, N5): MSX2/2+ only
         "app_copy": ["app/lib/*", "app/*.toml", "app/data/NOTICE", "app/data/*-NOTICE", "app/data/*-LICENSE",
                      "app/data/msx_mister/LICENSE", "logo/icon.rgb565"],
-        "root_copy": ["*.xdc", "build.tcl", "rtl/gen/*", "install/*.py"],   # install/: core.toml install_stage names a script of the core's own folder
+        "root_copy": ["*.xdc", "build.tcl", "stage.toml", "rtl/gen/*", "install/*.py"],   # install/: core.toml install_stage names a script of the core's own folder
     },
 }
 

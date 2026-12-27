@@ -1,14 +1,20 @@
 # MSX
 
-MSX, MSX2 and MSX2+ computers (Sony HitBit and 252 machines in all) for TRX64U MultiCore on the C64 Ultimate and the Ultimate 64 Elite II (XC7A50T).
+MSX, MSX2 and MSX2+ computers (Sony HitBit and 252 machines in all) for TRX64U MultiCore on the C64 Ultimate and the Ultimate 64 Elite II (XC7A50T or XC7A100T).
 Ported from [MSX_MiSTer](https://github.com/MiSTer-devel/MSX_MiSTer).
 
 | Core | Folder | Machines | Version |
 |---|---|---|---|
-| MSX | `cores/msx/` | MSX1 | 0.2.0 |
-| MSX2 | `cores/msx2/` (generated from `cores/msx/`) | MSX2, MSX2+ | 0.2.0 |
+| MSX | `cores/msx/` | MSX1 | 0.3.0 |
+| MSX2 | `cores/msx2/` (generated from `cores/msx/`) | MSX2, MSX2+ | 0.3.0 |
 
 Each core is a large core: its own bitstream, its own `.cor`, its own app. State in the registry: experimental, listed as a test version.
+
+## New in 0.3.0
+
+- **For both FPGAs**: a release holds one file for a board with the XC7A50T (`msx.cor` or `msx2.cor`) and one for a board with the XC7A100T (`msx_100T.cor` or `msx2_100T.cor`), with the same version. F8 System of host 0.4.0 shows the board's FPGA. On the card the names are always `msx.cor` and `msx2.cor`.
+- **`Reset` and `Restart Core`** are the first two rows of F1. `Reset` resets the machine. `Restart Core` starts the core completely new, as from the host's menu: the core, the ROMs and the settings. The files in the media slots stay in. This needs MultiCore 0.4.0; an older host loads the ROMs again and resets the machine. The row `Restart core` in F8 is gone.
+- **A new browser asks at the board**: the screen shows a question with a code, and RETURN allows it. One permission is good for the host and for all cores that have this change.
 
 ## State of 0.1.0: a test version
 
@@ -50,8 +56,9 @@ Install from the host menu (F5 Download) once the cores are in the [registry](ht
 
 ## Based on
 
-A fork of [trx64-mc/core-example](https://github.com/trx64-mc/core-example). Its guides are in [docs/upstream/](docs/upstream/); this repository takes its
-updates by merging its release tags ([docs/upstream/updates.md](docs/upstream/updates.md)).
+A fork of [trx64-mc/core-example](https://github.com/trx64-mc/core-example). Its guides are in [docs/upstream/](docs/upstream/); nothing is merged from it
+any more. `cores/<core>/stage.toml` lists every file a bitstream is built from, `trx64.sources.toml` names the source of each; newer blocks, scripts and SDKs come
+with `trx64mc-cli` ([docs/upstream/both-parts.md](docs/upstream/both-parts.md)).
 
 ## Licence
 

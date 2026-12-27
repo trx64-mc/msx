@@ -138,7 +138,7 @@ try:
     check("T2 no `../cores/msx/` anywhere outside vendor/", not left, left)
     allf = mv.tree_files(o)
     listed = set(rtl2)
-    extra = [f for f in allf if f not in listed and not f.startswith(("app/", "logo/", "install/")) and f not in ("core.toml", "layer2_msx2.v", "build.tcl", "msx.xdc") and not f.startswith("rtl/gen/")]
+    extra = [f for f in allf if f not in listed and not f.startswith(("app/", "logo/", "install/")) and f not in ("core.toml", "layer2_msx2.v", "build.tcl", "stage.toml", "msx.xdc") and not f.startswith("rtl/gen/")]
     check("T2 nothing in the folder that is not listed, generated or the app's (%d files)" % len(allf), not extra, extra)
     check("T2 no sim/, measure/, app/tools, app/tests", not any(f.startswith(("sim/", "measure/", "app/tools/", "app/tests/")) for f in allf))
 

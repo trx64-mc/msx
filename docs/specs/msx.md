@@ -372,6 +372,8 @@ The published flat design after `opt_design` and routing is 13,236 LUT (`report_
 - The session orchestrates. Agents by role: Architect Opus, Coder Sonnet, Reviewer Opus, Doku Sonnet.
 - An agent at about 250k context commits its own paths, writes a hand-over, and a new agent continues.
 
+**2026-12-27:** version 0.3.0 of both cores on branch `sdk-0.9.0`: SDK 0.9.0 (Reset and Restart Core are the base's, first rows of F1), the scripts and the pipeline from `trx64mc-cli` 0.3.0, `cores/<id>/stage.toml`, `parts` for the XC7A50T and the XC7A100T. No gateware change; `build.tcl` names the part in the line `tools/build_part.py` exchanges. The bitstream keys are new, because the build scripts are. Board open.
+
 ## 6. Later, and out
 
 Out until decided otherwise:
