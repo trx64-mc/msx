@@ -309,10 +309,10 @@ mode = "100644"
 
 [[source]]
 id = "repo/stage"
-release = "stage-1.1.0"
+release = "stage-1.2.0"
 repository = "trx64-mc/sdk-foundation"
-commit = "f9c56b742ea44a63f2a5e5a225e1f5e54b007f42"
-archive_sha256 = "d4bc7417ee9f42eb86d2dd2691f42c1ceaa21b3cfa7f7c81b4b2ac1ccb0cd0b3"
+commit = "68dae77f794a6ead3744856b98307e12728b29f4"
+archive_sha256 = "ce1497f634e5a31a18b56cac1ce9b4a9fe0318a41426478da0b82dc21d903190"
 
 [[source.file]]
 from = "blocks/repo/stage/tools/build_core.sh"
@@ -323,7 +323,7 @@ mode = "100755"
 [[source.file]]
 from = "blocks/repo/stage/tools/build_core.tcl"
 to = "tools/build_core.tcl"
-sha256 = "b53b8f141195e9f0ff403defa9394261d2a7386155c2495e277415ef78f2c819"
+sha256 = "add2a5c19f030384b63b4803819c67ad89d4fe3e01415197670fb9b71a40d240"
 mode = "100644"
 
 [[source.file]]
