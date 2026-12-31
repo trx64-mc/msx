@@ -301,9 +301,9 @@ module layer2_msx (
         .rt_x(rt_x), .rt_tgl(rt_tgl), .rt_ack_tgl(rt_ack_tgl),
         .m_load_hold(m_load_hold), .m_reset_hold(m_reset_hold), .ps2_key(ps2_key), .status(ms_status), .rtc(rtc)
     );
-    wire        led_kana, led_caps;                    // msx_top's LEDs (machine)
-    (* ASYNC_REG = "TRUE" *) reg [1:0] kana_s = 2'b00, caps_s = 2'b00;      // the LEDs of the machine, on msx_clk: quasi-static
-    always @(posedge cpu_clk) begin kana_s <= {kana_s[0], led_kana}; caps_s <= {caps_s[0], led_caps}; end
+    wire        led_kana, led_caps, led_fdd;           // msx_top's LEDs (machine)
+    (* ASYNC_REG = "TRUE" *) reg [1:0] kana_s = 2'b00, caps_s = 2'b00, fdd_s = 2'b00;   // the LEDs of the machine, on msx_clk: quasi-static
+    always @(posedge cpu_clk) begin kana_s <= {kana_s[0], led_kana}; caps_s <= {caps_s[0], led_caps}; fdd_s <= {fdd_s[0], led_fdd}; end
     assign c64_halted = held;
     assign c64_leds = 5'd0;
     // STATUS (0x0A4): b0 in reset, b1 held, b2 locked, b3 load done, [b4 key busy: msx_regs.v], b5 KANA, b6 CAPS, b7 no machine write in flight and no invalidate under way (msx_mem)
@@ -417,7 +417,7 @@ module layer2_msx (
         .ioctl_download(io_dl), .ioctl_index(io_idx), .ioctl_addr(io_addr), .rtc(rtc), .osd_status(1'b0), .tape_adc(1'b0),
         .video_r(video_r), .video_g(video_g), .video_b(video_b), .video_de(), .video_hs(), .video_vs(), .video_hblank(video_hblank), .video_vblank(video_vblank), .video_ce_pix(video_ce_pix),
         .video_interlace(video_interlace), .video_f1(video_f1), .audio_l(audio_l16), .audio_r(audio_r16),
-        .led_turbo(), .led_pause(), .led_fdd(), .led_caps(led_caps), .led_kana(led_kana), .led_r800(), .pause(),
+        .led_turbo(), .led_pause(), .led_fdd(led_fdd), .led_caps(led_caps), .led_kana(led_kana), .led_r800(), .pause(),
         .ch1_addr(c1_addr), .ch1_data(c1_data), .ch1_rnw(c1_rnw), .ch1_sram_cs(), .ch1_ram_cs(c1_ram_cs), .ch1_q(c1_q), .ch1_ready(c1_ready), .ch1_done(c1_done),
         .ch2_addr(c2_addr), .ch2_data(c2_data), .ch2_rnw(c2_rnw), .ch2_sram_cs(), .ch2_ram_cs(c2_ram_cs), .ch2_q(c2_q), .ch2_ready(c2_ready), .ch2_done(c2_done),
         .ch3_addr(), .ch3_data(), .ch3_rnw(), .ch3_sram_cs(), .ch3_ram_cs(), .ch3_q(c3_q), .ch3_ready(c3_ready), .ch3_done(c3_done),
@@ -545,7 +545,7 @@ module layer2_msx (
     assign dma_done_tgl = 1'b0;
     assign dma_rdata_q = 8'd0;
     assign drive_dbg = 256'd0;
-    assign drive_leds_n = 3'b111;
+    assign drive_leds_n = {2'b11, ~fdd_s[1]};       // [0] the floppy motor, low = on
     assign drv_addr = 26'd0;
     assign drv_be = 4'd0;
     assign drv_tgl = 1'b0;
