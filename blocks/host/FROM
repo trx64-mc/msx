@@ -4,7 +4,7 @@ repository = "Jondalar/TRX64U-MultiCore"
 commit = "2fa7d7f08322ed428bc1f88fb678381a4316213a"
 source = "host"
 what = "the MultiCore host files a large core is built from"
-edits = []
+edits = ["case_leds.v, gideon_vhdl.tcl, hdmi_timing.v, pins.xdc, top.v, ultimate_sys.vhd from kit-0.3.0 of trx64-mc/sdk-foundation (T385, T390); spdif_out.v and sd_port.vhd (block sd-slow) added from it"]
 files = [
   "app_i2c.v",
   "app_input.v",
@@ -59,6 +59,8 @@ files = [
   "rv_dcache.vhd",
   "rv_icache.vhd",
   "rvlite_wrapper_dc.vhd",
+  "sd_port.vhd",
+  "spdif_out.v",
   "tmds_rep.v",
   "top.v",
   "trx_gain.v",

@@ -4,7 +4,7 @@ repository = "Jondalar/TRX64U-MultiCore"
 commit = "2fa7d7f08322ed428bc1f88fb678381a4316213a"
 source = "vendor/gideon"
 what = "Gideon Zweijtzer's 1541ultimate VHDL the host's system reads (GPL-3.0)"
-edits = []
+edits = ["fpga/io/uart_lite/vhdl_source/slip_encoder.vhd from kit-0.3.0 of trx64-mc/sdk-foundation"]
 files = [
   "LICENSE.txt",
   "VENDOR.md",
