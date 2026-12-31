@@ -356,3 +356,72 @@ mbox_done = 0x11C
 stage_off = 0x00B10000
 idle_sync_ms = 1000
 done_tag_mask = 0xF0
+
+# ---- what a client of the core shows (T389 D10, D3): status panels and the words for the core's own operations. Record 12 of the .cor; the menu shows neither.
+[[panel]]
+title = "MACHINE"
+rows = [
+  { label = "Machine", state = "msx.machine" },
+  { label = "Video system", setting = "Video system" },
+  { label = "Autosave battery RAM", setting = "Autosave battery RAM" },
+]
+
+[[panel]]
+title = "CARTRIDGES"
+rows = [
+  { label = "Cartridge 1", state = "msx.cart1" },
+  { label = "Mapper 1", state = "msx.mapper1" },
+  { label = "Cartridge 2", state = "msx.cart2" },
+  { label = "Mapper 2", state = "msx.mapper2" },
+]
+
+[[panel]]
+title = "DISKS"
+rows = [
+  { label = "Drive A", state = "msx.disk_a" },
+  { label = "Write protect A", setting = "Write protect A" },
+  { label = "Drive B", state = "msx.disk_b" },
+  { label = "Write protect B", setting = "Write protect B" },
+]
+
+[[command]]
+op = "msx.save"
+title = "Save the picture"
+help = "Writes the picture of the machine into a file."
+word = "/picture"
+
+[[command]]
+op = "msx.cart_insert"
+title = "Insert a cartridge"
+help = "Puts a cartridge file into slot 1 or 2 and resets."
+word = "/cart"
+
+[[command]]
+op = "msx.cart_eject"
+title = "Eject a cartridge"
+help = "Takes the cartridge out of slot 1 or 2."
+word = "/cartout"
+
+[[command]]
+op = "msx.disk_mount"
+title = "Insert a disk"
+help = "Puts a .dsk file into drive A or B."
+word = "/disk"
+
+[[command]]
+op = "msx.disk_eject"
+title = "Eject a disk"
+help = "Takes the disk out of drive A or B."
+word = "/diskout"
+
+[[command]]
+op = "msx.disk_create"
+title = "Create a blank disk"
+help = "Makes an empty 720 or 360 KB disk file."
+word = "/blankdisk"
+
+[[command]]
+op = "msx.nv_save"
+title = "Save battery RAM"
+help = "Writes the cartridges' battery RAM to its files now."
+word = "/sram"
