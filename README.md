@@ -12,12 +12,10 @@ Each core is a large core: its own bitstream, its own `.cor`, its own app. State
 
 ## New in 0.4.0
 
-- **LEDs of the case**: they show what you choose in the host's F8. The floppy motor of the MSX is the drive lamp.
+- **LEDs of the case**: they show what you choose in the host's F8 (MultiCore 0.4.1). The floppy motor of the MSX is the drive lamp.
 - **Sound on the optical output**: the core's sound also goes out of the optical S/PDIF output in the 3.5 mm jack.
 - **Capture devices**: a steadier picture, because the vertical sync now starts together with a horizontal one.
-- **Picture changes**: the host's settings `Sync pause` and `Confirm time` (F8) now also count in the core.
-- **Bug report**: `Bug report` in the core's F8 writes one to the card or stick.
-- **File Browser**: several files and whole folders can be copied, moved or deleted in one go.
+- **Picture changes**: the host's settings `Sync pause` and `Confirm time` (F8, MultiCore 0.4.1) now also count in the core.
 - Built with SDK 0.11.0.
 
 ## New in 0.3.0
