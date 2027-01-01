@@ -6,7 +6,7 @@
 id           = "msx2"
 name         = "MSX2"
 short        = "MSX2"
-version      = "0.4.0"
+version      = "0.5.0"
 parts        = ["t50", "t100"]
 experimental = true
 blocks       = ["host", "common", "gideon", "icepi", "tools"]
